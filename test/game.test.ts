@@ -12,6 +12,7 @@ import { cleanCmd } from '../src/net/match';
 import type { Match } from '../src/net/match';
 import { ABILITY, LESSONS, active, attackBonus, defenceBonus, hidden, learn, moral, officerKey } from '../src/sim/character';
 import { propose } from '../src/ai/advisor';
+import { trainingMatch } from '../src/ui/tutorial';
 import { play } from './play';
 
 const cfg = (seed: number) => matchCfg(seed, [
@@ -383,5 +384,29 @@ describe('multiplayer', () => {
     expect(hash(guest.match!.sim.s)).toBe(hash(host.match!.sim.s));
     expect(host.match!.sim.s.players.length).toBe(4);
     expect(host.match!.sim.s.players.filter((p) => p.team === 1).length).toBe(2);
+  });
+});
+
+describe('oefenmissie', () => {
+  it('staat klaar met een kleine buitenpost en is te winnen door de officier', () => {
+    const m = trainingMatch();
+    const s = m.sim.s;
+    const post = s.buildings.filter((b) => b.owner === 1);
+    expect(post.map((b) => b.type)).toEqual(['barracks', 'turbine']);
+    expect(s.players[1].officers.length).toBe(0);
+    for (let i = 0; i < 3; i++) m.sim.addUnit(0, 'rifle', s.players[0].ax, s.players[0].ay);
+    for (const u of s.units) if (u.owner === 0 && u.type === 'rifle') u.off = 0;
+    const o = s.players[0].officers[0];
+    o.mode = 'attack';
+    o.x = post[0].tx + 1;
+    o.y = post[0].ty + 1;
+    expect(o.lvl).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < 3000 && s.winner < 0; i++) {
+      s.weather.phase = 2;
+      s.weather.t = 200;
+      m.sim.step([]);
+    }
+    expect(s.weather.high).toBe(true);
+    expect(s.winner).toBe(0);
   });
 });

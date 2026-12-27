@@ -31,6 +31,11 @@ Elke push naar `main` wordt getest en, als de repo openbaar is, op GitHub Pages 
 | `src/ui` | Bediening, paneel, geluid. | |
 | `src/theme.ts` | Alle namen, teksten en kleuren. | regels |
 
+### Oefenmissie en uitleg
+
+- `src/ui/tutorial.ts` zet een gewone partij klaar met een kleine, passieve buitenpost. Een stap is een titel, een tekst, wat er moet oplichten (`GameUi.find`) en wanneer hij klaar is. De missie grijpt rechtstreeks in de toestand in en is daarom alleen voor één speler; `PROTO` hoeft er niet voor omhoog.
+- De uitleg (`help()` in `src/main.ts`) haalt eenheden en gebouwen uit de regels, dus nieuwe eenheden staan er vanzelf in.
+
 ### Naar het echte spel
 
 - **Spelserver:** alleen opdrachten gaan over de lijn. Nu draait `Relay` bij de gastheer; dezelfde klasse kan op een Node-server draaien. Daarvoor is een nieuwe `Transport` nodig (bijvoorbeeld WebSocket) naast die in `src/net/p2p.ts`.

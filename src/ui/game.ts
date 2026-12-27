@@ -63,6 +63,9 @@ export class GameUi {
   private mapAt = 0;
   private goal = 0;
   private ended = false;
+  private tab: Tab = 'build';
+  /** Oefenmissie: geen eigen doelenlijst, geen voorstellen en geen extra officieren. */
+  coached = false;
   private off: (() => void)[] = [];
 
   constructor(private match: Match, private view: View, private audio: Audio) {
@@ -147,7 +150,31 @@ export class GameUi {
     this.layoutOfficers();
   }
 
+  /** Wat de speler nu gekozen of open heeft; voor de begeleider. */
+  look() {
+    const m = this.mode;
+    return { sel: this.sel, tab: this.tab as string, open: this.openOfficer, placing: m.m === 'place' ? m.b : null, ordering: m.m === 'order' && m.order === 'attack' };
+  }
+  /** Schermdeel bij een naam, zodat de begeleider het kan laten oplichten. */
+  find(key: string): HTMLElement | null {
+    const [kind, id] = key.split(':');
+    if (kind === 'tab') return this.r[`tab_${id}`] ?? null;
+    if (kind === 'card') return this.cards.get(id) ?? null;
+    if (kind === 'ok') return this.r.hint.querySelector('.ok');
+    if (kind === 'weather') return this.r.weather;
+    const o = this.offs[0];
+    return !o ? null : o.querySelector(kind === 'ability' ? '.ability' : kind === 'order' ? `.ord[data-m="${id}"]` : '.offmain');
+  }
+  closeOfficer() {
+    this.setMode({ m: 'normal' });
+    this.refresh();
+  }
+  click() {
+    this.audio.play('click');
+  }
+
   private setTab(t: Tab) {
+    this.tab = t;
     for (const q of TABS) this.r[`tab_${q.id}`].classList.toggle('on', q.id === t);
     this.cards.clear();
     const box = this.r.cards;
@@ -610,7 +637,7 @@ export class GameUi {
       this.plan = null;
       this.planAt = t + 30 * TPS;
     }
-    if (this.plan || t < this.planAt || this.ended) return;
+    if (this.plan || t < this.planAt || this.ended || this.coached) return;
     this.planAt = t + 2 * TPS;
     const q = propose(this.sim, this.match.me, (o, p) => (this.quiet.get(`${o}${p}`) ?? 0) > t);
     if (!q) return;
@@ -1069,7 +1096,7 @@ export class GameUi {
       ['Tik op je officier en laat die aanvallen', () => this.me.officers.some((o) => o.mode === 'attack')],
     ];
     while (this.goal < steps.length && steps[this.goal][1]()) this.goal++;
-    const t = this.goal < steps.length ? steps[this.goal][0] : '';
+    const t = this.goal < steps.length && !this.coached ? steps[this.goal][0] : '';
     if (this.r.goal.textContent !== t) {
       this.r.goal.textContent = t;
       this.r.goal.classList.toggle('on', !!t);

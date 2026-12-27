@@ -10,11 +10,13 @@ import { matchCfg } from './sim/state';
 import { MAP_IDS, T, generateMap, mapId } from './sim/mapgen';
 import type { MapId } from './sim/mapgen';
 import type { Difficulty } from './sim/state';
-import type { Faction } from './sim/rules';
+import type { BuildingType, Faction, Trait, UnitType } from './sim/rules';
+import { BUILDINGS, UNITS } from './sim/rules';
 import { GameUi, face } from './ui/game';
+import { Tutorial, trainingMatch } from './ui/tutorial';
 import { Audio } from './ui/audio';
 import { el, h } from './ui/dom';
-import { FACTIONS, LESSON_TEXT, LEVEL_TEXT, MAP_TEXT, TEAM_COLORS, officerName } from './theme';
+import { FACTIONS, ABILITY_TEXT, BUILDING_TEXT, LESSON_TEXT, LEVEL_TEXT, MAP_TEXT, TEAM_COLORS, TRAIT_TEXT, UNIT_TEXT, officerName } from './theme';
 
 const ui = document.getElementById('ui')!;
 const audio = new Audio();
@@ -34,6 +36,7 @@ let match: Match;
 let game: GameUi | null = null;
 let lobby: Lobby | null = null;
 let screen: HTMLElement | null = null;
+let coach: Tutorial | null = null;
 let last: { faction: Faction; level: Difficulty; map: MapId | 'any' } = { faction: 'keer', level: 'easy', map: 'delta' };
 let playerName = '';
 try {
@@ -91,6 +94,7 @@ function action(): [number, number] {
 function attract() {
   game?.dispose();
   game = null;
+  coach = null;
   match?.close();
   const n = seed();
   match = new Match(matchCfg(n, [
@@ -111,9 +115,11 @@ function menu() {
   show(h('div', 'screen title', h('div', 'titlebox',
     el('h1', '', 'Stormland'),
     el('p', 'tag', 'Het weer verandert het slagveld. Je officieren vechten zelf.'),
+    ...(trained() ? [] : [button('Oefenmissie: leer het in vijf minuten', training)]),
     button('Tegen de computer', skirmish),
     ...(PREVIEW ? [el('p', 'fine', 'Samen online spelen werkt alleen in de versie op GitHub Pages.')] : [button('Samen online', () => online())]),
-    button('Hoe speel je?', help, 'big quiet'),
+    ...(trained() ? [button('Oefenmissie', training, 'big quiet')] : []),
+    button('Uitleg', () => help(), 'big quiet'),
   )));
 }
 
@@ -209,22 +215,98 @@ function startLocal() {
   ], drawMap(last.map, n)), 0, { role: 'local' }));
 }
 
-function help() {
+// --- uitleg ---
+
+const looks = new Map<Faction, Record<string, string>>();
+/** Naslagwerk in hoofdstukken; ook te openen tijdens het spelen. */
+function help(back: () => void = menu) {
   const p = (t: string, d: string) => h('div', 'tip', el('b', '', t), el('p', '', d));
   const touch = matchMedia('(pointer: coarse)').matches;
-  show(sheet('Hoe speel je?', menu,
-    p('Win', 'Vernietig alle gebouwen van je tegenstander.'),
-    p('Fulguriet is je geld', 'Bliksem smelt zand tot fulguriet. Waar de storm langskomt ontstaan nieuwe velden, dus je oogsters volgen het weer.'),
-    p('Twee kanten, eigen troepen', 'Keerders hebben de Kolos, de Koepelwagen, de Genist die alles herstelt en het Bastion. Stormruiters hebben de snelle Stormjager, de zwevende Stormglijder, de Vonkwagen en de Vonkspits. Die laatste twee zijn het sterkst in de storm.'),
-    p('De rivier ademt mee', 'In de droogte steek je overal over. In de storm staat het water hoog en kun je alleen over de bruggen. Wie dan in de bedding staat, verdrinkt.'),
-    p('Elk weer speelt anders', 'Na het eerste onweer wisselt het weer, en bovenaan zie je wat eraan komt. In een zandstorm zie je weinig, maar het zand legt fulguriet bloot. Bij vorst loop je over het ijs, tot de dooi komt. In de mist ziet iedereen minder ver: goed voor een verrassingsaanval.'),
-    p('Je officieren vechten zelf', 'Tik op een officier links in beeld en geef een opdracht: val aan, houd stand, plunder of bewaak. Ze winnen ervaring en maken hun troepen sterker.'),
-    p('Elke officier heeft karakter', 'De knop naast het portret is hun eigen vaardigheid: stormloop, ingraven of rookgordijn. Ze leren van wat ze meemaken, onthouden wie hen versloeg en stellen soms zelf een plan voor. Tik dan op Doe maar of Nee.'),
-    p('Stuur het weer', 'Met een weertoren trek je de storm naar je vijand, roep je bliksem op of keer je het water. Dat laatste breekt ook het ijs.'),
-    touch
-      ? p('Bediening', 'Tik op een eenheid om te kiezen en daarna op de plek waar ze heen moet. Dubbeltik kiest alle eenheden van dat type. Schuif met één vinger, zoom met twee. Lang drukken laat je selectie los.')
-      : p('Bediening', 'Sleep om te kiezen, rechtsklik voor een opdracht. A: aanvallen, S: stop, Q: hele leger, H: basis, 1 tot 3: officieren, E: vaardigheid van de gekozen officier, Ctrl+4 tot 9: groep maken, spatie: laatste alarm. Pijltjes of de schermrand om te schuiven.'),
-  ));
+  const list = (keys: (UnitType | BuildingType)[]) =>
+    h('div', 'entries', ...keys.map((k) => {
+      const d = k in UNITS ? UNITS[k as UnitType] : BUILDINGS[k as BuildingType];
+      const text = k in UNITS ? UNIT_TEXT[k as UnitType] : BUILDING_TEXT[k as BuildingType];
+      const f = d.faction ?? last.faction;
+      if (!looks.has(f)) looks.set(f, view.thumbs(f, TEAM_COLORS[0][0]));
+      const need = d.needs ? `Nodig: ${BUILDING_TEXT[d.needs].name.toLowerCase()}` : '';
+      return h('div', 'entry', el('span', '', `<img alt="" src="${looks.get(f)![k]}">`), h('span', '',
+        el('b', '', `${text.name}${d.cost ? `<i>${d.cost}</i>` : ''}`), el('small', '', text.info),
+        ...(d.faction ? [el('small', 'own', `Alleen ${FACTIONS[d.faction].name}`)] : []), ...(need ? [el('small', '', need)] : [])));
+    }));
+  const chapters: [string, () => Node[]][] = [
+    ['Basis', () => [
+      p('Win', 'Vernietig alle gebouwen van je tegenstander. Torens en bliksemafleiders tellen niet mee.'),
+      p('Fulguriet is je geld', 'Je oogsters halen de groene kristallen op en brengen ze naar de raffinaderij. Bliksem en zandstormen leggen nieuwe velden aan, dus je inkomen volgt het weer.'),
+      p('Houd stroom over', 'Staat het getal naast de bliksemschicht in het rood, dan bouw en schiet je half zo snel. Bouw dan een windturbine bij.'),
+      p('Goede start', 'Windturbine, raffinaderij, kazerne, fabriek. Zet daarna een geschuttoren aan de kant van de rivier.'),
+      p('Troepen herstellen', 'Beschadigde troepen knappen vanzelf op bij je hoofdkwartier. Een herstelplaats doet dat ook elders in je basis.'),
+    ]],
+    ['Bediening', () => (touch
+      ? [p('Kijken', 'Schuif met één vinger, zoom met twee. Tik op het kaartje om ergens heen te springen.'), p('Kiezen', 'Tik op een eenheid. Dubbeltik kiest alle eenheden van dat type. Met de knop met het kader sleep je een vak om je troepen. Lang drukken laat je selectie los.'), p('Sturen', 'Tik op de grond om erheen te gaan, of op een vijand om die aan te vallen.'), p('Bouwen', 'Tik op een kaartje onderaan, tik op de plek en dan op Bouw hier. Veeg opzij voor meer kaartjes.')]
+      : [p('Kijken', 'Pijltjestoetsen of de schermrand om te schuiven, het wieltje om te zoomen.'), p('Kiezen', 'Klik op een eenheid of sleep een kader. Dubbelklik kiest alle eenheden van dat type.'), p('Sturen', 'Rechtsklik op de grond of op een vijand.'), p('Toetsen', 'A: aanvallen, S: stop, Q: hele leger, H: basis, 1 tot 3: officieren, E: vaardigheid van de gekozen officier, Ctrl+4 tot 9: groep maken, spatie: laatste alarm.')])],
+    ['Officieren', () => [
+      p('Ze vechten zelf', 'Tik op een officier links in beeld en geef een opdracht: val aan, houd stand, plunder of bewaak. Nieuwe troepen sluiten aan bij de officier met het vinkje.'),
+      ...(Object.keys(TRAIT_TEXT) as Trait[]).map((t) => p(`${TRAIT_TEXT[t].name}: ${ABILITY_TEXT[t].name}`, `${TRAIT_TEXT[t].info}. Vaardigheid: ${ABILITY_TEXT[t].info}.`)),
+      p('Ze leren', 'Wie veel tanks uitschakelt, wordt beter tegen voertuigen. Wie stormen overleeft, heeft er minder last van. Elke officier leert hoogstens drie lessen per partij.'),
+      p('Moreel en vetes', 'Winst maakt ze dapperder, verlies voorzichtiger. Ze onthouden wie hen versloeg en doen die troepen meer schade.'),
+      p('Voorstellen', 'Een officier zonder opdracht stelt soms zelf iets voor. Kies Doe maar of Nee.'),
+    ]],
+    ['Weer', () => [
+      p('Kijk vooruit', 'Tijdens de droogte zie je bovenaan welk weer eraan komt. De rivier is dan droog en je steekt overal over.'),
+      p('Onweer', 'De rivier loopt vol. Alleen de bruggen blijven over, en wie in de bedding staat, verdrinkt. Bliksem raakt troepen en gebouwen; een bliksemafleider maakt er geld van.'),
+      p('Zandstorm', 'In het zand zie je ongeveer half zo ver. Het zand legt fulguriet bloot.'),
+      p('Vorst', 'Je kunt overal over het ijs, maar iedereen is trager en fulguriet groeit sneller. Ga van het ijs af voor de dooi komt.'),
+      p('Mist', 'Iedereen ziet veel minder ver. Goed voor een verrassingsaanval.'),
+      p('Weer als wapen', 'Met een weertoren stuur je de storm, roep je bliksem op of keer je het water. Dat laatste breekt ook het ijs.'),
+    ]],
+    ['Troepen', () => [p('Wat is waar goed tegen?', 'Schutters en verkenners tegen infanterie, raketten en tanks tegen voertuigen, houwitsers tegen gebouwen.'), list((Object.keys(UNITS) as UnitType[]).filter((u) => u !== 'officer'))]],
+    ['Gebouwen', () => [list(Object.keys(BUILDINGS) as BuildingType[])]],
+  ];
+  const nav = el('nav', 'book');
+  const page = el('div', 'chapter');
+  const open = (i: number) => {
+    nav.replaceChildren(...chapters.map(([name], k) => {
+      const b = el('button', k === i ? 'on' : '', name);
+      b.setAttribute('aria-pressed', String(k === i));
+      b.onclick = () => {
+        audio.unlock();
+        audio.play('click');
+        open(k);
+      };
+      return b;
+    }));
+    page.replaceChildren(...chapters[i][1]());
+  };
+  open(0);
+  show(sheet('Uitleg', back, nav, page));
+}
+
+// --- oefenmissie ---
+
+const TRAINED = 'stormland.geoefend';
+const trained = () => {
+  try {
+    return localStorage.getItem(TRAINED) === '1';
+  } catch {
+    return false;
+  }
+};
+function training() {
+  match.close();
+  begin(trainingMatch());
+  game!.coached = true;
+  coach = new Tutorial(match, view, game!);
+  game!.onEnd = (won) => {
+    coach = null;
+    if (won) {
+      try {
+        localStorage.setItem(TRAINED, '1');
+      } catch { /* geen opslag */ }
+    }
+    show(sheet(won ? 'Oefenmissie geslaagd' : 'Oefenmissie gestopt', null,
+      el('p', '', won ? 'De buitenpost is gevallen. Je weet nu genoeg voor een echte partij. Begin met een makkelijke tegenstander: die laat je rustig opbouwen.' : 'Geen probleem. Je kunt de missie zo vaak spelen als je wilt.'),
+      h('div', 'stack', won ? button('Tegen de computer', skirmish, 'big go') : button('Opnieuw proberen', training, 'big go'), button('Lees de uitleg', () => help()), button('Naar het hoofdmenu', menu))));
+  };
 }
 
 // --- samen online ---
@@ -382,6 +464,7 @@ function begin(m: Match) {
   audio.unlock();
   show(null);
   game?.dispose();
+  coach = null;
   match = m;
   const g = (game = new GameUi(m, view, audio));
   ui.append(g.root);
@@ -419,7 +502,8 @@ function pause() {
     });
     kids.push(sp);
   }
-  kids.push(button('Geef op', () => {
+  kids.push(button('Uitleg', () => help(pause)));
+  kids.push(button(coach ? 'Stop de oefenmissie' : 'Geef op', () => {
     back();
     match.issue({ k: 'resign' });
   }), button('Naar het hoofdmenu', () => {
@@ -473,6 +557,7 @@ function loop(now: number) {
     if (match.sim.s.winner >= 0) attract();
   }
   game?.frame(now, dt);
+  if (!match.paused) coach?.frame(now);
   view.render(match.sim, match.alpha, dt);
   game?.drawOverlay(match.alpha);
 }
@@ -495,4 +580,4 @@ if (join) online(cleanCode(join));
 document.fonts?.load('600 14px "Saira Condensed"').catch(() => {});
 requestAnimationFrame(loop);
 // Voor automatische tests en foutzoeken in de console.
-(window as unknown as { stormland: object }).stormland = { get match() { return match; }, get view() { return view; }, get game() { return game; } };
+(window as unknown as { stormland: object }).stormland = { get match() { return match; }, get view() { return view; }, get game() { return game; }, get coach() { return coach; } };
