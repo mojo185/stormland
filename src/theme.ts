@@ -45,10 +45,10 @@ export const POWER_TEXT: Record<PowerType, { name: string; info: string }> = {
 };
 
 export const PHASE_TEXT = [
-  { name: 'Droogte', info: 'Rivier is droog: overal oversteken' },
-  { name: 'Opbouw', info: 'De storm zwelt aan' },
-  { name: 'Storm', info: 'Rivier staat hoog: alleen via de bruggen' },
-  { name: 'Nasleep', info: 'Het water zakt straks weer' },
+  { name: 'Droogte', info: 'Rivier droog: overal oversteken' },
+  { name: 'Opbouw', info: 'Rivier loopt vol over' },
+  { name: 'Storm', info: 'Rivier vol: alleen via de bruggen' },
+  { name: 'Nasleep', info: 'Rivier vol, valt droog over' },
 ];
 
 export const TRAIT_TEXT: Record<Trait, { name: string; info: string }> = {
@@ -109,7 +109,7 @@ export const LOOK = {
   grass: ['#5d7a4a', '#6b8850', '#52704a'],
   sand: ['#c2a26b', '#b8955f', '#cfb27c'],
   rock: ['#6d6a68', '#7f7a75', '#5b5a5c'],
-  bed: ['#8a7252', '#7b6549', '#99805d'],
+  bed: ['#6e5a44', '#5f4d3b', '#7d6850'],
   crystal: '#7ff5dc',
   hull: { keer: ['#5d6970', '#414b52', '#8b979b'], rider: ['#cbb893', '#7d6547', '#eadfc4'] } as Record<Faction, string[]>,
   /** zon, lucht en mist per weerfase */

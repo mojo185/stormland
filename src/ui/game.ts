@@ -114,6 +114,7 @@ export class GameUi {
     const top = h('header', 'top', h('div', 'stats', r.creditBox, r.powerBox), r.weather, btn('icon', ICON.menu, 'Menu', () => this.onMenu()));
 
     r.officers = el('div', 'officers');
+    r.pointer = btn('storm-at', ICON.bolt, 'Naar de storm', () => this.jump(this.s.weather.x, this.s.weather.y));
     r.feed = el('div', 'feed');
     r.feed.setAttribute('aria-live', 'polite');
     r.goal = el('div', 'goal');
@@ -133,7 +134,7 @@ export class GameUi {
       btn('icon', ICON.home, 'Naar je basis', () => this.jump(this.me.sx, this.me.sy)));
     const mapWrap = h('div', 'mapwrap', this.map);
     const side = h('aside', 'side', mapWrap, quick, h('div', 'panel', tabs, r.cards));
-    this.root.append(this.overlay, top, r.officers, r.goal, r.feed, r.hint, r.sel, side);
+    this.root.append(this.overlay, r.pointer, top, r.officers, r.goal, r.feed, r.hint, r.sel, side);
     this.map.width = this.map.height = this.s.w * 2;
     this.setTab('build');
     this.layoutOfficers();
@@ -735,12 +736,12 @@ export class GameUi {
           if (e.owner === me) this.say(e.o, e.key);
           break;
         case 'phase':
-          if (e.phase === 2) this.toast('De storm barst los', undefined, 'sky');
+          if (e.phase === 2) this.toast('De storm barst los. Bekijk hem', () => this.jump(this.s.weather.x, this.s.weather.y), 'sky go');
           else if (e.phase === 0) this.toast('Droogte: de rivier valt droog', undefined, 'sky');
           break;
         case 'flood':
           this.audio.play('alarm', 0.6);
-          this.toast(`Het water komt: haal je troepen uit de rivier (${e.secs} s)`, undefined, 'sky');
+          this.toast(`De rivier loopt vol over ${e.secs} seconden: haal je troepen eruit`, undefined, 'sky');
           break;
         case 'power':
           if (e.owner !== me) {
@@ -860,7 +861,7 @@ export class GameUi {
     const w = s.weather;
     set(r.phase, PHASE_TEXT[w.phase].name);
     set(r.clock, `${Math.ceil(w.t / TPS)} s`);
-    set(r.phaseInfo, w.riverT > 0 ? (w.riverHigh ? 'Rivier kunstmatig vol' : 'Rivier kunstmatig droog') : w.phase === 1 && w.t < 100 ? 'Het water komt eraan!' : PHASE_TEXT[w.phase].info);
+    set(r.phaseInfo, w.riverT > 0 ? (w.riverHigh ? 'Rivier kunstmatig vol' : 'Rivier kunstmatig droog') : PHASE_TEXT[w.phase].info + (w.phase % 2 ? ` ${Math.ceil(w.t / TPS)} s` : ''));
     r.weather.dataset.phase = String(w.phase);
     r.dial.style.setProperty('--p', String(1 - w.t / PHASES[w.phase].ticks));
 
@@ -1101,6 +1102,7 @@ export class GameUi {
         g.fillText(t, q.x, q.y - 6);
       }
     }
+    this.pointStorm();
     for (const [i, t] of this.orders) {
       const u = this.sim.unit(this.me.officers[i]?.unit ?? 0);
       if (!u) continue;
@@ -1116,6 +1118,36 @@ export class GameUi {
       g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
       g.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     }
+  }
+  /** Wijzer aan de beeldrand zolang de storm buiten beeld is. */
+  private pointStorm() {
+    const w = this.s.weather;
+    const n = this.r.pointer;
+    const c = this.free();
+    const v = this.view.toWorld(c.x, c.y);
+    // richting in de wereld is ook richting op het scherm: de camera draait nooit
+    const dx = w.x - v.x;
+    const dy = w.y - v.y;
+    const q = this.view.toScreen(new THREE.Vector3(w.x, 0, w.y));
+    const right = c.x * 2;
+    const low = Math.min(innerHeight, c.y * 2 - (c.x === innerWidth / 2 ? 40 : 0));
+    const inside = q.ok && q.x > 0 && q.x < right && q.y > 0 && q.y < low;
+    const on = w.intensity > 0.4 && !inside;
+    n.classList.toggle('on', on);
+    if (!on) return;
+    const l = Math.hypot(dx, dy) || 1;
+    const rx = right / 2 - 34;
+    const ry = low / 2 - 74;
+    const k = Math.min(rx / Math.max(0.01, Math.abs(dx / l)), ry / Math.max(0.01, Math.abs(dy / l)));
+    let x = c.x + (dx / l) * k - 24;
+    const y = low / 2 + 34 + (dy / l) * k - 24;
+    // niet achter de officieren of de kaart
+    const cards = this.r.officers.getBoundingClientRect();
+    if (y < cards.bottom && x < cards.right + 16) x = cards.right + 16;
+    const map = this.map.getBoundingClientRect();
+    if (y < map.bottom + 60 && x + 60 > map.left && map.left < right) x = map.left - 66;
+    n.style.transform = `translate(${x}px, ${y}px)`;
+    n.style.setProperty('--a', `${Math.atan2(dy, dx)}rad`);
   }
   private line(g: CanvasRenderingContext2D, a: { x: number; y: number; ok: boolean }, b: { x: number; y: number; ok: boolean }, c: string) {
     if (!a.ok || !b.ok) return;

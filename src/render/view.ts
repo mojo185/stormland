@@ -191,7 +191,7 @@ export class View {
     const fx = this.fx!;
     this.tiles = s.tiles;
     this.spin += dt * (1.6 + s.weather.intensity * 2.5);
-    world.update(s, this.team, dt);
+    world.update(s, this.team, dt, this.tx, this.ty);
     if (Math.floor(s.tick / 5) !== this.crystalTick) {
       this.crystalTick = Math.floor(s.tick / 5);
       world.syncCrystals(s);

@@ -205,7 +205,9 @@ export function generateMap(seed: number, perSide: number): MapInfo {
     const side = perSide === 1 ? (rand(r) < 0.5 ? 1 : -1) : 1;
     // dichtbij, richting het midden maar opzij
     const ang = side === 1 ? [0.35, -0.94] : [0.94, -0.35];
-    field(s.x + ang[0] * 9.5, s.y + ang[1] * 9.5, 2.9, 420);
+    field(s.x + ang[0] * 10, s.y + ang[1] * 10, 3.6, 600);
+    // tweede veld aan de andere kant van de basis
+    field(s.x + ang[1] * -10.5, s.y + ang[0] * -10.5, 2.7, 500);
   }
   const a = river.at(0.05);
   field(a.x - 6.5, a.y + 6.5, 2.4, 450);

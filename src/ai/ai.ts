@@ -96,7 +96,7 @@ export class Ai {
     const need = L.army + this.wave * L.grow;
     if (o.mode !== 'attack') {
       if (o.mode !== 'guard') out.push({ k: 'officer', o: main, m: 'guard', x: me.sx, y: me.sy });
-      if (o.unit && worth > Math.min(need, 9000) && s.tick > this.nextAttack) {
+      if (o.unit && worth > Math.min(need, 6500) && s.tick > this.nextAttack) {
         this.target = this.goal(sim);
         this.wave++;
         out.push({ k: 'officer', o: main, m: 'attack', ...this.target });

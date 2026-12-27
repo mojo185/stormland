@@ -13,6 +13,8 @@ export const U = {
   storm: { value: new THREE.Vector4(0, 0, STORM_RADIUS, 0) },
   flash: { value: new THREE.Vector4(0, 0, 0, 0) },
   time: { value: 0 },
+  /** 0..1: hoe zwaar het weer overal op de kaart is */
+  gloom: { value: 0 },
 };
 
 const FRAG_PARS = `
@@ -63,7 +65,8 @@ export class World {
   private fogData: Uint8Array;
   private clouds: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   private rain: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  waterY = -0.8;
+  private drizzle: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  waterY = -1.13;
 
   constructor(s: State) {
     const w = s.w;
@@ -197,7 +200,7 @@ export class World {
               vec2 q = mat2(cos(a),-sin(a),sin(a),cos(a))*vP;
               float f = fbm(q*.34+spin*9.);
               float ring = smoothstep(1.38,.85,r) * mix(.35,1.,smoothstep(.1,.75,r));
-              float al = smoothstep(.34,.72,f) * ring * storm.w * .62;
+              float al = smoothstep(.3,.66,f) * ring * storm.w * .85;
               vec3 c = mix(vec3(.12,.16,.21), vec3(.5,.58,.64), smoothstep(.45,.85,f));
               c += flash.w * vec3(.5,.7,.8);
               gl_FragColor = vec4(c, al);
@@ -230,6 +233,15 @@ export class World {
       vertexShader: `attribute float seed; uniform float time; varying float vA; void main(){ float y = fract(seed*17.3 - time*1.9)*7.5; vA = position.y; vec3 p = position; p.x += (p.y + y)*.12; p.y += y; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }`,
       fragmentShader: 'uniform vec4 storm; varying float vA; void main(){ gl_FragColor = vec4(.72,.85,.92, .34*storm.w*smoothstep(.3,.8,storm.w)); }',
     }));
+    // Lichte regen over het hele beeld zolang het stormt, ook als de kern elders is.
+    this.drizzle = new THREE.LineSegments(rg.clone().scale(3, 1, 3), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: U,
+      vertexShader: this.rain.material.vertexShader,
+      fragmentShader: 'uniform float gloom; void main(){ gl_FragColor = vec4(.72,.85,.92, .24*gloom); }',
+    }));
+    this.drizzle.frustumCulled = false;
+    this.drizzle.renderOrder = 4;
+    this.group.add(this.drizzle);
     this.rain.frustumCulled = false;
     this.rain.renderOrder = 4;
     this.group.add(this.rain);
@@ -297,10 +309,10 @@ export class World {
     this.crystals.instanceMatrix.needsUpdate = true;
   }
 
-  update(s: State, team: number, dt: number) {
+  update(s: State, team: number, dt: number, cx: number, cy: number) {
     const w = s.weather;
     U.time.value += dt;
-    const target = -0.92 + w.water * 0.74;
+    const target = -1.13 + w.water * 0.98;
     this.waterY += (target - this.waterY) * Math.min(1, dt * 2);
     this.water.position.y = this.waterY;
     const st = U.storm.value;
@@ -309,6 +321,9 @@ export class World {
     st.x += (w.x - st.x) * k;
     st.y += (w.y - st.y) * k;
     st.w = w.intensity;
+    U.gloom.value = Math.max(0, (w.intensity - 0.4) / 0.6);
+    this.drizzle.position.set(cx, 0, cy);
+    this.drizzle.visible = U.gloom.value > 0.02;
     for (const c of this.clouds) {
       c.position.x = st.x;
       c.position.z = st.y;

@@ -78,6 +78,27 @@ describe('spelkern', () => {
     expect(u.hp).toBeLessThan(u.max);
   });
 
+  it('elke storm trekt langs beide bases', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const sim = Sim.create(cfg(seed * 31));
+      const w = sim.s.weather;
+      const near = [99, 99];
+      while (sim.s.tick < 1950) {
+        sim.step([]);
+        if (w.intensity > 0.45) sim.s.players.forEach((p, i) => (near[i] = Math.min(near[i], Math.hypot(w.x - p.sx, w.y - p.sy))));
+      }
+      expect(Math.max(...near)).toBeLessThan(24);
+    }
+  });
+
+  it('kristalvelden groeien aan en een inslag is overal bekend', () => {
+    const sim = Sim.create(cfg(8));
+    sim.s.units = [];
+    const before = sim.s.res.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < 1900; i++) sim.step([]);
+    expect(sim.s.res.reduce((a, b) => a + b, 0)).toBeGreaterThan(before + 2000);
+  });
+
   it('officier valt zelfstandig aan', () => {
     const sim = Sim.create(cfg(6));
     const foe = sim.s.players[1];

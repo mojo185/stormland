@@ -2,7 +2,7 @@
 // die staan in src/theme.ts, zodat het thema los van de regels kan veranderen.
 
 /** Verhoog dit bij elke wijziging die de simulatie anders laat verlopen. */
-export const PROTO = 1;
+export const PROTO = 2;
 export const TPS = 10;
 
 export type Faction = 'keer' | 'rider';
@@ -136,7 +136,12 @@ export const PHASES = [
 export const STORM_RADIUS = 10;
 export const FLOOD_WARN = 10 * TPS;
 export const MAX_CRYSTAL = 600;
-export const MAP_CRYSTAL_CAP = 60000;
+export const MAP_CRYSTAL_CAP = 40000;
+/** Velden groeien vanzelf aan: per tegel om de 10 seconden, en ze breiden zich langzaam uit. */
+export const REGROW_TICKS = 100;
+export const REGROW = 5;
+export const REGROW_MAX = 450;
+export const SPREAD_CAP = 20000;
 
 export function unitCost(t: UnitType): number {
   return UNITS[t].cost;
