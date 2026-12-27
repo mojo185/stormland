@@ -4,6 +4,7 @@
 import { BUILDINGS, POWERS, TPS, UNITS } from '../sim/rules';
 import type { BuildingType, UnitType } from '../sim/rules';
 import type { Building, Cmd, Difficulty, Unit } from '../sim/state';
+import { T } from '../sim/mapgen';
 import type { Sim } from '../sim/sim';
 import { sq } from '../sim/sim';
 
@@ -97,10 +98,12 @@ export class Ai {
     const o = me.officers[main];
     const force = army.filter((u) => u.off === main);
     const worth = force.reduce((n, u) => n + UNITS[u.type].cost * (u.hp / u.max), 0);
+    // Mist verbergt de opmars en ijs opent de hele rivier: dan wacht de computer niet langer dan nodig.
+    const cover = this.level !== 'easy' && s.weather.phase === 2 && (s.weather.kind === 'fog' || s.weather.kind === 'frost');
     const need = L.army + this.wave * L.grow;
     if (o.mode !== 'attack') {
       if (o.mode !== 'guard') out.push({ k: 'officer', o: main, m: 'guard', x: me.sx, y: me.sy });
-      if (o.unit && worth > Math.min(need, 6500) && s.tick > this.nextAttack) {
+      if (o.unit && worth > Math.min(need, 6500) && (cover || s.tick > this.nextAttack)) {
         this.target = this.goal(sim);
         this.wave++;
         out.push({ k: 'officer', o: main, m: 'attack', ...this.target });
@@ -125,7 +128,12 @@ export class Ai {
     // --- Weerkrachten ---
     if (L.powers && sim.has(this.p, 'weather')) {
       const c = this.cluster(sim);
-      if (c && me.charge >= POWERS.bolt.cost) out.push({ k: 'power', p: 'bolt', ...c });
+      // Vijanden op het ijs? Breek het onder hun voeten.
+      const onIce = s.weather.ice > 0.8 && !s.weather.high && s.weather.water > 0.5
+        ? s.units.filter((u) => s.tiles[Math.floor(u.y) * s.w + Math.floor(u.x)] === T.RIVER && !UNITS[u.type].hover && sim.sees(me.team, u.x, u.y))
+          .reduce((n, u) => n + (sim.enemy(u.owner, this.p) ? 1 : -1), 0) : 0;
+      if (onIce >= 4 && me.charge >= POWERS.river.cost) out.push({ k: 'power', p: 'river', x: s.w / 2, y: s.h / 2 });
+      else if (c && me.charge >= POWERS.bolt.cost) out.push({ k: 'power', p: 'bolt', ...c });
       else if (me.charge >= 95) {
         const foe = this.known(sim)[0];
         if (foe) out.push({ k: 'power', p: 'steer', x: foe.tx + 1, y: foe.ty + 1 });

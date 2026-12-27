@@ -1,7 +1,7 @@
 import {
-  FLOOD_WARN, MAP_CRYSTAL_CAP, MAX_CRYSTAL, PHASES, POWERS, REGROW, REGROW_MAX, REGROW_TICKS, SPREAD_CAP, STORM_RADIUS, TPS,
+  FLOOD_WARN, FROST_REGROW, MAP_CRYSTAL_CAP, MAX_CRYSTAL, PHASES, POWERS, REGROW, REGROW_MAX, REGROW_TICKS, SKIES, SPREAD_CAP, TPS,
 } from './rules';
-import type { PowerType } from './rules';
+import type { PowerType, Sky } from './rules';
 import { T, rand } from './mapgen';
 import type { Weather } from './state';
 import type { Sim } from './sim';
@@ -10,9 +10,18 @@ import { learn } from './character';
 
 export function initWeather(w: number, h: number): Weather {
   return {
-    phase: 0, t: PHASES[0].ticks, x: w / 2, y: h / 2, gx: w / 2, gy: h / 2, intensity: PHASES[0].intensity, water: 0, high: false,
+    kind: 'thunder', veil: 0, ice: 0, phase: 0, t: PHASES[0].ticks, x: w / 2, y: h / 2, gx: w / 2, gy: h / 2, intensity: PHASES[0].intensity, water: 0, high: false,
     steerT: 0, steerBy: -1, riverT: 0, riverHigh: false, strikes: [],
   };
+}
+
+/** Zijn vorst of mist aan de beurt? Dan is er geen grote storm, alleen een zwakke kern die je kunt sturen. */
+const wide = (w: Weather) => w.kind === 'frost' || w.kind === 'fog';
+
+/** Het weer van de volgende ronde: nooit twee keer hetzelfde na elkaar. */
+function pickSky(sim: Sim, last: Sky): Sky {
+  const list = SKIES.filter((k) => k !== last);
+  return list[Math.floor(rand(sim.s) * list.length)];
 }
 
 export function weatherStep(sim: Sim) {
@@ -23,19 +32,28 @@ export function weatherStep(sim: Sim) {
   if (--w.t <= 0) {
     w.phase = (w.phase + 1) % PHASES.length;
     w.t = PHASES[w.phase].ticks;
+    if (w.phase === 0) w.kind = pickSky(sim, w.kind);
     sim.events.push({ e: 'phase', phase: w.phase });
     // Elke storm trekt eerst langs de ene en dan langs de andere kant, zodat niemand hem mist.
     if (w.phase === 1 && w.steerT === 0) aimAtBase(sim);
   }
-  if (w.phase === 1 && w.t === FLOOD_WARN && !w.high) sim.events.push({ e: 'flood', secs: FLOOD_WARN / TPS });
-  const goal = w.steerT > 0 ? Math.max(0.8, PHASES[w.phase].intensity) : PHASES[w.phase].intensity;
+  // Waarschuwing: het water komt op, of het ijs gaat smelten.
+  const soon = (w.kind === 'thunder' && w.phase === 1) || (w.kind === 'frost' && w.phase === 2);
+  if (soon && w.t === FLOOD_WARN && !w.high) sim.events.push({ e: 'flood', secs: FLOOD_WARN / TPS });
+  const base = PHASES[wide(w) ? 0 : w.phase].intensity;
+  const goal = w.steerT > 0 ? Math.max(0.8, base) : base;
   w.intensity += Math.max(-0.012, Math.min(0.012, goal - w.intensity));
 
-  // Water
+  const veil = wide(w) ? [0, 0.4, 1, 0.3][w.phase] : 0;
+  w.veil += Math.max(-0.02, Math.min(0.02, veil - w.veil));
+
+  // Water en ijs. Wie het water keert, breekt daarmee ook het ijs.
   if (w.riverT > 0) w.riverT--;
-  const high = w.riverT > 0 ? w.riverHigh : PHASES[w.phase].high;
+  const high = w.riverT > 0 ? w.riverHigh : w.kind === 'thunder' ? PHASES[w.phase].high : w.kind === 'frost' && w.phase >= 2;
+  const freeze = w.kind === 'frost' && (w.phase === 2 || (w.phase === 1 && w.t < 10 * TPS)) && !(w.riverT > 0 && w.riverHigh);
+  w.ice = Math.max(0, Math.min(1, w.ice + (freeze ? 1 : -1) / (4 * TPS)));
   w.water = Math.max(0, Math.min(1, w.water + (high ? 1 : -1) / (4 * TPS)));
-  const now = w.water > 0.5;
+  const now = w.water > 0.5 && w.ice <= 0.5;
   if (now !== w.high) {
     w.high = now;
     sim.nav.rebuild(s);
@@ -65,16 +83,20 @@ export function weatherStep(sim: Sim) {
 
   regrow(sim);
 
-  // Bliksem
-  if (w.intensity > 0.45 && rand(s) < 0.055 * w.intensity) {
+  // Bliksem, of zand dat fulguriet blootlegt
+  const sand = sim.front() === 'sand';
+  if (w.intensity > 0.45 && rand(s) < (sand ? 0.03 : 0.055) * w.intensity) {
     // gelijkmatig in de cirkel: trek tot het past
     for (let i = 0; i < 8; i++) {
       const ox = rand(s) * 2 - 1;
       const oy = rand(s) * 2 - 1;
       if (ox * ox + oy * oy > 1) continue;
-      const x = w.x + ox * STORM_RADIUS;
-      const y = w.y + oy * STORM_RADIUS;
-      if (x > 1 && y > 1 && x < s.w - 1 && y < s.h - 1) strike(sim, x, y, -1);
+      const x = w.x + ox * sim.cellRadius();
+      const y = w.y + oy * sim.cellRadius();
+      if (x > 1 && y > 1 && x < s.w - 1 && y < s.h - 1) {
+        if (sand) crystallize(sim, x, y, 200, 1);
+        else strike(sim, x, y, -1);
+      }
       break;
     }
   }
@@ -110,7 +132,7 @@ function regrow(sim: Sim) {
   for (let k = s.tick % REGROW_TICKS; k < s.res.length; k += REGROW_TICKS) {
     const n = s.res[k];
     if (!n) continue;
-    if (n < REGROW_MAX) s.res[k] = Math.min(REGROW_MAX, n + REGROW);
+    if (n < REGROW_MAX) s.res[k] = Math.min(REGROW_MAX, n + REGROW * (s.weather.kind === 'frost' && s.weather.veil > 0.5 ? FROST_REGROW : 1));
     if (n < 150 || rand(s) > 0.05) continue;
     const to = k + [1, -1, s.w, -s.w][Math.floor(rand(s) * 4)];
     if (to < 0 || to >= s.res.length || s.res[to] || s.tiles[to] > T.SAND || sim.nav.occ[to]) continue;
@@ -118,6 +140,25 @@ function regrow(sim: Sim) {
     for (let i = 0; i < s.res.length; i++) total += s.res[i];
     if (total < SPREAD_CAP) s.res[to] = 60;
   }
+}
+
+/** Nieuw fulguriet op zand of gras. Iedereen ziet waar het ontstaat. */
+function crystallize(sim: Sim, x: number, y: number, base: number, chance: number): boolean {
+  const s = sim.s;
+  const k = Math.floor(y) * s.w + Math.floor(x);
+  if (s.tiles[k] > T.SAND || sim.nav.occ[k] || (chance < 1 && rand(s) >= chance)) return false;
+  let total = 0;
+  for (let i = 0; i < s.res.length; i++) total += s.res[i];
+  if (total >= MAP_CRYSTAL_CAP) return false;
+  const add = (i: number, n: number) => {
+    if (s.tiles[i] > T.SAND || sim.nav.occ[i]) return;
+    s.res[i] = Math.min(MAX_CRYSTAL, s.res[i] + n);
+    for (const v of s.vis) if (v[i] === 0) v[i] = 1;
+  };
+  add(k, base);
+  for (const o of [1, -1, s.w, -s.w]) add(k + o, base * 0.5);
+  for (const o of [s.w + 1, s.w - 1, 1 - s.w, -1 - s.w]) if (rand(s) < 0.5) add(k + o, base * 0.35);
+  return true;
 }
 
 const ROD_RANGE = 6.5;
@@ -135,26 +176,8 @@ function strike(sim: Sim, x: number, y: number, by: number) {
     sim.events.push({ e: 'strike', x: b.tx + 0.5, y: b.ty + 0.5, rod: true, crystal: false, by });
     return;
   }
-  const k = Math.floor(y) * s.w + Math.floor(x);
-  let crystal = false;
   const natural = by < 0;
-  if (s.tiles[k] <= T.SAND && !sim.nav.occ[k] && (!natural || rand(s) < 0.5)) {
-    let total = 0;
-    for (let i = 0; i < s.res.length; i++) total += s.res[i];
-    if (total < MAP_CRYSTAL_CAP) {
-      crystal = true;
-      const add = (i: number, n: number) => {
-        if (s.tiles[i] > T.SAND || sim.nav.occ[i]) return;
-        s.res[i] = Math.min(MAX_CRYSTAL, s.res[i] + n);
-        // Een inslag zie je van ver: iedereen weet waar het nieuwe veld ligt.
-        for (const v of s.vis) if (v[i] === 0) v[i] = 1;
-      };
-      const base = natural ? 260 : 120;
-      add(k, base);
-      for (const o of [1, -1, s.w, -s.w]) add(k + o, base * 0.5);
-      for (const o of [s.w + 1, s.w - 1, 1 - s.w, -1 - s.w]) if (rand(s) < 0.5) add(k + o, base * 0.35);
-    }
-  }
+  const crystal = crystallize(sim, x, y, natural ? 260 : 120, natural ? 0.5 : 1);
   sim.events.push({ e: 'strike', x, y, rod: false, crystal, by });
   if (natural) {
     sim.near(x, y, 1.5, (u) => {

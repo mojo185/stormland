@@ -165,9 +165,10 @@ function help() {
     p('Win', 'Vernietig alle gebouwen van je tegenstander.'),
     p('Fulguriet is je geld', 'Bliksem smelt zand tot fulguriet. Waar de storm langskomt ontstaan nieuwe velden, dus je oogsters volgen het weer.'),
     p('De rivier ademt mee', 'In de droogte steek je overal over. In de storm staat het water hoog en zijn er alleen twee bruggen. Wie dan in de bedding staat, verdrinkt.'),
+    p('Elk weer speelt anders', 'Na het eerste onweer wisselt het weer, en bovenaan zie je wat eraan komt. In een zandstorm zie je weinig, maar het zand legt fulguriet bloot. Bij vorst loop je over het ijs, tot de dooi komt. In de mist ziet iedereen minder ver: goed voor een verrassingsaanval.'),
     p('Je officieren vechten zelf', 'Tik op een officier links in beeld en geef een opdracht: val aan, houd stand, plunder of bewaak. Ze winnen ervaring en maken hun troepen sterker.'),
     p('Elke officier heeft karakter', 'De knop naast het portret is hun eigen vaardigheid: stormloop, ingraven of rookgordijn. Ze leren van wat ze meemaken, onthouden wie hen versloeg en stellen soms zelf een plan voor. Tik dan op Doe maar of Nee.'),
-    p('Stuur het weer', 'Met een weertoren trek je de storm naar je vijand, roep je bliksem op of keer je het water.'),
+    p('Stuur het weer', 'Met een weertoren trek je de storm naar je vijand, roep je bliksem op of keer je het water. Dat laatste breekt ook het ijs.'),
     touch
       ? p('Bediening', 'Tik op een eenheid om te kiezen en daarna op de plek waar ze heen moet. Dubbeltik kiest alle eenheden van dat type. Schuif met één vinger, zoom met twee. Lang drukken laat je selectie los.')
       : p('Bediening', 'Sleep om te kiezen, rechtsklik voor een opdracht. A: aanvallen, S: stop, Q: hele leger, H: basis, 1 tot 3: officieren, E: vaardigheid van de gekozen officier, Ctrl+4 tot 9: groep maken, spatie: laatste alarm. Pijltjes of de schermrand om te schuiven.'),

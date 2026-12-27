@@ -1,4 +1,4 @@
-import type { BuildingType, Faction, PowerType, ShotKind, Trait, UnitType } from './rules';
+import type { BuildingType, Faction, PowerType, ShotKind, Sky, Trait, UnitType } from './rules';
 import type { Lesson } from './character';
 import { PROTO } from './rules';
 
@@ -144,6 +144,12 @@ export interface Shot {
 }
 
 export interface Weather {
+  /** Soort weer van deze ronde; tijdens de droogte is dit de voorspelling. */
+  kind: Sky;
+  /** 0..1: hoe zwaar vorst of mist op de hele kaart ligt */
+  veil: number;
+  /** 0..1: dikte van het ijs op de rivier */
+  ice: number;
   phase: number;
   t: number;
   x: number;
@@ -152,6 +158,7 @@ export interface Weather {
   gy: number;
   intensity: number;
   water: number;
+  /** Rivier is diep water: niet te doorwaden. Bij draagkrachtig ijs is dit onwaar. */
   high: boolean;
   steerT: number;
   steerBy: number;
@@ -265,6 +272,8 @@ export function hash(s: State): number {
   add(s.nextId);
   add(s.weather.x);
   add(s.weather.y);
+  add(s.weather.ice);
+  add(s.weather.veil);
   for (const p of s.players) {
     add(p.credits);
     for (const o of p.officers) add(o.morale);

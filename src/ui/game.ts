@@ -11,7 +11,7 @@ import { playerColor } from '../render/view';
 import { T } from '../sim/mapgen';
 import * as THREE from 'three';
 import {
-  ABILITY_TEXT, BUILDING_TEXT, LESSON_TEXT, MODE_TEXT, PHASE_TEXT, PLAN_TEXT, POWER_TEXT, REPORTS, STATE_TEXT, TRAIT_TEXT, UNIT_TEXT, officerName,
+  ABILITY_TEXT, BUILDING_TEXT, LESSON_TEXT, MODE_TEXT, PLAN_TEXT, POWER_TEXT, REPORTS, SKY_TEXT, STATE_TEXT, TRAIT_TEXT, UNIT_TEXT, officerName,
 } from '../theme';
 import type { Audio } from './audio';
 import { ICON, el, h } from './dom';
@@ -807,12 +807,18 @@ export class GameUi {
           }
           break;
         case 'phase':
-          if (e.phase === 2) this.toast('De storm barst los. Bekijk hem', () => this.jump(this.s.weather.x, this.s.weather.y), 'sky go');
-          else if (e.phase === 0) this.toast('Droogte: de rivier valt droog', undefined, 'sky');
+          if (e.phase === 2) {
+            const w = this.s.weather;
+            const local = w.kind === 'thunder' || w.kind === 'sand';
+            this.toast(SKY_TEXT[w.kind].start, local ? () => this.jump(w.x, w.y) : undefined, local ? 'sky go' : 'sky');
+            // Eén officier zegt er iets van.
+            const n = this.me.officers.findIndex((o) => o.unit > 0);
+            if (n >= 0) this.speak(n, officerName(this.me.officers[n]), SKY_TEXT[w.kind].line[this.me.officers[n].trait], 5200);
+          } else if (e.phase === 0) this.toast(`Het klaart op. Straks: ${SKY_TEXT[this.s.weather.kind].name}`, undefined, 'sky');
           break;
         case 'flood':
           this.audio.play('alarm', 0.6);
-          this.toast(`De rivier loopt vol over ${e.secs} seconden: haal je troepen eruit`, undefined, 'sky');
+          this.toast(this.s.weather.ice > 0.5 ? `Het ijs breekt over ${e.secs} seconden: haal je troepen eraf` : `De rivier loopt vol over ${e.secs} seconden: haal je troepen eruit`, undefined, 'sky');
           break;
         case 'power':
           if (e.owner !== me) {
@@ -934,10 +940,13 @@ export class GameUi {
     r.powerBox.classList.toggle('bad', p.drain > p.power);
     r.powerBox.title = `Stroom: ${p.power} beschikbaar, ${p.drain} in gebruik`;
     const w = s.weather;
-    set(r.phase, PHASE_TEXT[w.phase].name);
+    const sky = SKY_TEXT[w.kind];
+    const [title, info] = w.phase ? sky.phases[w.phase - 1] : ['Droogte', `Rivier droog. Straks ${sky.name}`];
+    set(r.phase, title);
     set(r.clock, `${Math.ceil(w.t / TPS)} s`);
-    set(r.phaseInfo, w.riverT > 0 ? (w.riverHigh ? 'Rivier kunstmatig vol' : 'Rivier kunstmatig droog') : PHASE_TEXT[w.phase].info + (w.phase % 2 ? ` ${Math.ceil(w.t / TPS)} s` : ''));
+    set(r.phaseInfo, w.riverT > 0 ? (w.riverHigh ? 'Rivier kunstmatig vol' : 'Rivier kunstmatig droog') : info + (w.phase % 2 ? ` ${Math.ceil(w.t / TPS)} s` : ''));
     r.weather.dataset.phase = String(w.phase);
+    r.weather.dataset.sky = w.kind;
     r.dial.style.setProperty('--p', String(1 - w.t / PHASES[w.phase].ticks));
 
     // Bouwkaarten
@@ -1045,7 +1054,8 @@ export class GameUi {
       if (b && info) set(info, `${Math.ceil(b.hp)}/${b.max}${b.repair ? ', wordt gerepareerd' : ''}${b.queue.length ? `, ${b.queue.length} in de rij` : ''}`);
     }
     this.goals();
-    this.audio.storm(w.intensity * Math.max(0.25, 1 - Math.hypot(w.x - this.view.tx, w.y - this.view.ty) / 40));
+    const near = w.intensity * Math.max(0.25, 1 - Math.hypot(w.x - this.view.tx, w.y - this.view.ty) / 40);
+    this.audio.storm(Math.max(near, w.kind === 'frost' ? w.veil * 0.35 : 0), this.sim.front() === 'sand' ? near : 0);
   }
 
   /** Korte begeleiding voor een eerste partij. */
@@ -1087,7 +1097,8 @@ export class GameUi {
     const out = c.createImageData(W, W);
     const vis = this.view.team >= 0 ? s.vis[this.view.team] : null;
     const wet = s.weather.water;
-    const river = [120 - wet * 82, 100 + wet * 14, 70 + wet * 68];
+    const ice = s.weather.ice;
+    const river = [[120, 38, 165], [100, 114, 198], [70, 138, 212]].map(([dry, full, froze]) => (dry + (full - dry) * wet) * (1 - ice) + froze * ice);
     for (let i = 0; i < s.tiles.length; i++) {
       const v = !vis ? 1 : vis[i] === 2 ? 1 : vis[i] === 1 ? 0.55 : 0.09;
       const x = (i % s.w) * 2;
@@ -1115,10 +1126,10 @@ export class GameUi {
     }
     // storm met trekrichting
     const w = s.weather;
-    c.strokeStyle = `rgba(215,240,250,${0.35 + w.intensity * 0.6})`;
+    c.strokeStyle = `rgba(${this.sim.front() === 'sand' ? '255,205,130' : '215,240,250'},${0.35 + w.intensity * 0.6})`;
     c.lineWidth = 2;
     c.beginPath();
-    c.arc(w.x * 2, w.y * 2, 20, 0, 7);
+    c.arc(w.x * 2, w.y * 2, this.sim.cellRadius() * 2, 0, 7);
     c.stroke();
     c.setLineDash([3, 3]);
     c.beginPath();
@@ -1237,6 +1248,11 @@ export class GameUi {
     const on = w.intensity > 0.4 && !inside;
     n.classList.toggle('on', on);
     if (!on) return;
+    const kind = this.sim.front();
+    if (n.dataset.kind !== kind) {
+      n.dataset.kind = kind;
+      n.innerHTML = kind === 'sand' ? ICON.gust : ICON.bolt;
+    }
     const l = Math.hypot(dx, dy) || 1;
     const rx = right / 2 - 34;
     const ry = low / 2 - 74;

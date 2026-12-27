@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { BRIDGES, MAP_SIZE, RIVER_HALF, T, makeNoise, makeRiver } from '../sim/mapgen';
 import type { State } from '../sim/state';
-import { STORM_RADIUS } from '../sim/rules';
+import { SAND_RADIUS, STORM_RADIUS } from '../sim/rules';
 import { LOOK } from '../theme';
 import { bridgeModel, crystalModel, rockModel, treeModel } from './models';
 
@@ -15,24 +15,43 @@ export const U = {
   time: { value: 0 },
   /** 0..1: hoe zwaar het weer overal op de kaart is */
   gloom: { value: 0 },
+  /** 0..1: de cel bestaat uit zand in plaats van onweer */
+  sand: { value: 0 },
+  frost: { value: 0 },
+  mist: { value: 0 },
+  ice: { value: 0 },
 };
 
 const FRAG_PARS = `
+#ifdef WTEAM
+  #define WMIST 0.45
+#else
+  #define WMIST 1.0
+#endif
 varying vec3 vW;
 uniform sampler2D fogTex; uniform float mapSize; uniform vec4 storm; uniform vec4 flash;
+uniform float sand, frost, mist, wTime;
 vec3 worldLight(vec3 c) {
   float d = distance(vW.xz, storm.xy);
   float s = smoothstep(storm.z * 1.15, storm.z * 0.6, d) * storm.w;
-  c = mix(c, c * vec3(0.5, 0.62, 0.78), s);
+  c = mix(c, mix(c * vec3(0.5, 0.62, 0.78), c * vec3(0.8, 0.62, 0.42) + vec3(0.17, 0.11, 0.05), sand), s * mix(1.0, WMIST, sand));
+  #ifndef WTEAM
+    // rijp op het land, in vlekken; eenheden en gebouwen houden hun kleur
+    float rime = smoothstep(-0.9, 0.7, sin(vW.x * 0.9 + sin(vW.z * 0.7) * 1.4) * 0.6 + sin(vW.z * 1.3 + vW.x * 0.35) * 0.5);
+    c = mix(c, dot(c, vec3(0.3, 0.5, 0.2)) * vec3(0.95, 1.1, 1.22) + vec3(0.13, 0.17, 0.2), frost * (0.3 + 0.5 * rime));
+  #endif
   c += c * vec3(1.6, 2.2, 2.6) * flash.w * smoothstep(flash.z, 0.0, distance(vW.xz, flash.xy));
   float f = texture2D(fogTex, vW.xz / mapSize).r;
+  // mistbanken die langzaam over het veld schuiven
+  float bank = 0.5 + 0.28 * sin(vW.x * 0.21 + wTime * 0.16 + sin(vW.z * 0.17) * 1.8) + 0.22 * sin(vW.z * 0.33 - wTime * 0.11 + vW.x * 0.12);
+  c = mix(c, vec3(0.42, 0.49, 0.5) / max(f, 0.35), mist * (0.16 + 0.44 * bank) * WMIST);
   float edge = smoothstep(-0.5, 1.5, min(min(vW.x, vW.z), min(mapSize - vW.x, mapSize - vW.z)));
   return c * f * edge;
 }`;
 
 export function worldify<M extends THREE.Material>(mat: M, team = false): M {
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, U);
+    Object.assign(sh.uniforms, U, { wTime: U.time });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vW;${team ? 'attribute float team; attribute vec3 iTeam;' : ''}`)
       .replace('#include <color_vertex>', team ? '#include <color_vertex>\nvColor.rgb = mix(color.rgb, iTeam, team);' : '#include <color_vertex>')
@@ -43,7 +62,7 @@ export function worldify<M extends THREE.Material>(mat: M, team = false): M {
         #endif
         vW = (modelMatrix * w4).xyz;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
+      .replace('#include <common>', `#include <common>\n${team ? '#define WTEAM' : ''}\n${FRAG_PARS}`)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb = worldLight(gl_FragColor.rgb);');
   };
   mat.customProgramCacheKey = () => `w${team}`;
@@ -66,6 +85,8 @@ export class World {
   private clouds: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
   private rain: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private drizzle: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private snow: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private dust: THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>;
   waterY = -1.13;
 
   constructor(s: State) {
@@ -162,16 +183,23 @@ export class World {
     this.water = new THREE.Mesh(
       new THREE.PlaneGeometry(w, w).rotateX(-Math.PI / 2).translate(w / 2, 0, w / 2),
       new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, uniforms: U,
+        transparent: true, depthWrite: false, uniforms: { ...U, wTime: U.time },
         vertexShader: 'varying vec3 vW; void main(){ vW=(modelMatrix*vec4(position,1.)).xyz; gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }',
         fragmentShader: `${FRAG_PARS}
-          uniform float time;
+          uniform float time, ice;
           void main(){
             vec2 p = vW.xz; float a = dot(p, vec2(.707,.707)), b = dot(p, vec2(.707,-.707));
             float n = sin(a*.9 - time*1.6 + sin(b*2.6+time*.5)*1.1) * .5 + sin(a*1.9 - time*2.5 + b*4.1) * .3 + sin(b*7.3 + sin(a*.7-time)*1.5) * .2;
             vec3 c = mix(vec3(.035,.16,.21), vec3(.1,.31,.36), n*.5+.5);
             c += (smoothstep(.5,.56,n) - smoothstep(.6,.68,n)) * vec3(.07,.11,.12);
-            gl_FragColor = vec4(worldLight(c), .84);
+            // ijs: bleke schotsen met barsten ertussen, dat van de oevers naar het midden dichtgroeit
+            vec2 w = p + vec2(sin(p.y*1.3), sin(p.x*1.1))*.35;
+            vec2 g = abs(fract(vec2(w.x*.31 + w.y*.17, w.y*.36 - w.x*.12)) - .5);
+            float crack = smoothstep(.485, .5, max(g.x, g.y));
+            float grown = smoothstep(0., .22, ice*1.25 - (n*.5+.5));
+            vec3 q = mix(vec3(.43,.58,.66), vec3(.62,.75,.8), n*.5+.5) * (1. - crack*.4);
+            c = mix(c, q, grown);
+            gl_FragColor = vec4(worldLight(c), mix(.84, .97, grown));
             #include <colorspace_fragment>
           }`,
       }),
@@ -191,17 +219,19 @@ export class World {
         new THREE.ShaderMaterial({
           transparent: true, depthWrite: false, uniforms: { ...U, spin: { value: sp } },
           vertexShader: 'varying vec2 vP; void main(){ vP=position.xz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-          fragmentShader: `varying vec2 vP; uniform float time, spin; uniform vec4 storm, flash;
+          fragmentShader: `varying vec2 vP; uniform float time, spin, sand; uniform vec4 storm, flash;
             float h(vec2 p){ return fract(sin(dot(p, vec2(41.3,289.1)))*43758.5); }
             float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
             float fbm(vec2 p){ return n(p)*.5+n(p*2.1+3.)*.3+n(p*4.3+7.)*.2; }
             void main(){
-              float r = length(vP)/storm.z; float a = time*.22*spin + (1.4-r)*2.4*spin;
+              float r = length(vP)/10.; float a = time*.22*spin + (1.4-r)*2.4*spin;
               vec2 q = mat2(cos(a),-sin(a),sin(a),cos(a))*vP;
               float f = fbm(q*.34+spin*9.);
               float ring = smoothstep(1.38,.85,r) * mix(.35,1.,smoothstep(.1,.75,r));
               float al = smoothstep(.3,.66,f) * ring * storm.w * .85;
               vec3 c = mix(vec3(.12,.16,.21), vec3(.5,.58,.64), smoothstep(.45,.85,f));
+              c = mix(c, mix(vec3(.45,.31,.17), vec3(.8,.62,.39), smoothstep(.4,.85,f)), sand);
+              al *= mix(1., .34, sand);
               c += flash.w * vec3(.5,.7,.8);
               gl_FragColor = vec4(c, al);
             }`,
@@ -242,6 +272,25 @@ export class World {
     this.drizzle.frustumCulled = false;
     this.drizzle.renderOrder = 4;
     this.group.add(this.drizzle);
+    // Sneeuw over het hele beeld en zand dat laag over de grond jaagt.
+    this.snow = new THREE.LineSegments(rg.clone().scale(3, 0.2, 3), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: U,
+      vertexShader: 'attribute float seed; uniform float time; void main(){ vec3 p = position; float y = fract(seed*17.3 - time*.14)*8.; p.x += sin(time*.8 + seed*40.)*.5 + y*.3; p.y += y; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }',
+      fragmentShader: 'uniform float frost; void main(){ gl_FragColor = vec4(1., 1., 1., .8*frost); }',
+    }));
+    const dg = rg.clone();
+    const dp = dg.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < dp.count; i += 2) dp.setXYZ(i + 1, dp.getX(i) + 0.9, 0, dp.getZ(i) + 0.12);
+    this.dust = new THREE.LineSegments(dg.scale(SAND_RADIUS / STORM_RADIUS, 1, SAND_RADIUS / STORM_RADIUS), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: U,
+      vertexShader: 'attribute float seed; uniform float time; varying float vA; void main(){ vec3 p = position; float m = fract(seed*13.7 + time*.9); p.x += (m - .5)*9.; p.y = .15 + fract(seed*91.3)*2.6; vA = sin(m*3.1416); gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.); }',
+      fragmentShader: 'uniform vec4 storm; uniform float sand; varying float vA; void main(){ gl_FragColor = vec4(.95,.78,.5, .5*vA*sand*storm.w); }',
+    }));
+    for (const m of [this.snow, this.dust]) {
+      m.frustumCulled = false;
+      m.renderOrder = 4;
+      this.group.add(m);
+    }
     this.rain.frustumCulled = false;
     this.rain.renderOrder = 4;
     this.group.add(this.rain);
@@ -321,15 +370,29 @@ export class World {
     st.x += (w.x - st.x) * k;
     st.y += (w.y - st.y) * k;
     st.w = w.intensity;
-    U.gloom.value = Math.max(0, (w.intensity - 0.4) / 0.6);
+    const sand = w.kind === 'sand' && w.phase > 0 ? 1 : 0;
+    const slow = Math.min(1, dt * 1.2);
+    U.sand.value += (sand - U.sand.value) * slow;
+    U.frost.value += ((w.kind === 'frost' ? w.veil : 0) - U.frost.value) * slow;
+    U.mist.value += ((w.kind === 'fog' ? w.veil : 0) - U.mist.value) * slow;
+    U.ice.value += (w.ice - U.ice.value) * k;
+    st.z = STORM_RADIUS + (SAND_RADIUS - STORM_RADIUS) * U.sand.value;
+    U.gloom.value = Math.max(0, (w.intensity - 0.4) / 0.6) * (1 - U.sand.value);
+    this.snow.position.set(cx, 0, cy);
+    this.snow.visible = U.frost.value > 0.02;
+    this.dust.position.set(st.x, 0, st.y);
+    this.dust.visible = U.sand.value > 0.02 && w.intensity > 0.3;
     this.drizzle.position.set(cx, 0, cy);
     this.drizzle.visible = U.gloom.value > 0.02;
-    for (const c of this.clouds) {
+    for (const [i, c] of this.clouds.entries()) {
+      c.scale.setScalar(st.z / STORM_RADIUS);
+      // zand hangt lager dan onweerswolken
+      c.position.y = (i ? 8.6 : 7) - U.sand.value * (i ? 4.4 : 4.6);
       c.position.x = st.x;
       c.position.z = st.y;
     }
     this.rain.position.set(st.x, 0, st.y);
-    this.rain.visible = w.intensity > 0.3;
+    this.rain.visible = w.intensity > 0.3 && U.sand.value < 0.5;
 
     // Zicht vloeiend laten verlopen
     const v = team >= 0 ? s.vis[team] : null;
@@ -344,6 +407,7 @@ export class World {
 
   dispose() {
     U.storm.value.x = 0;
+    for (const u of [U.sand, U.frost, U.mist, U.ice]) u.value = 0;
     this.group.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();

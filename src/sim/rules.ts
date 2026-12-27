@@ -2,7 +2,7 @@
 // die staan in src/theme.ts, zodat het thema los van de regels kan veranderen.
 
 /** Verhoog dit bij elke wijziging die de simulatie anders laat verlopen. */
-export const PROTO = 3;
+export const PROTO = 4;
 export const TPS = 10;
 
 export type Faction = 'keer' | 'rider';
@@ -126,7 +126,11 @@ export const POWERS: Record<PowerType, { cost: number }> = {
 };
 export const CHARGE_MAX = 100;
 
-/** Weerfasen: droogte, opbouw, storm, nasleep. */
+/** Soorten weer. Onweer en zand trekken als een cel over de kaart, vorst en mist liggen overal. */
+export const SKIES = ['thunder', 'sand', 'frost', 'fog'] as const;
+export type Sky = (typeof SKIES)[number];
+
+/** Weerfasen: droogte, opbouw, storm, nasleep. `high` geldt voor onweer; bij vorst staat het water in fase 2 onder ijs. */
 export const PHASES = [
   { ticks: 70 * TPS, intensity: 0.12, high: false },
   { ticks: 25 * TPS, intensity: 0.5, high: false },
@@ -134,6 +138,9 @@ export const PHASES = [
   { ticks: 30 * TPS, intensity: 0.35, high: true },
 ] as const;
 export const STORM_RADIUS = 10;
+export const SAND_RADIUS = 15;
+/** In vorst groeit fulguriet zo veel keer sneller. */
+export const FROST_REGROW = 3;
 export const FLOOD_WARN = 10 * TPS;
 export const MAX_CRYSTAL = 600;
 export const MAP_CRYSTAL_CAP = 40000;

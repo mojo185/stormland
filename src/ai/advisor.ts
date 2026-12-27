@@ -8,7 +8,7 @@ import type { OfficerMode } from '../sim/state';
 import type { Sim } from '../sim/sim';
 import { sq } from '../sim/sim';
 
-export type Plan = 'raid' | 'attack' | 'guard' | 'hold';
+export type Plan = 'ambush' | 'raid' | 'attack' | 'guard' | 'hold';
 export interface Proposal {
   o: number;
   plan: Plan;
@@ -18,9 +18,9 @@ export interface Proposal {
 }
 /** Waar elk karakter het eerst aan denkt. */
 const TASTE: Record<Trait, Plan[]> = {
-  bold: ['guard', 'attack', 'raid'],
+  bold: ['guard', 'ambush', 'attack', 'raid'],
   careful: ['guard', 'hold', 'attack'],
-  cunning: ['raid', 'guard', 'hold', 'attack'],
+  cunning: ['ambush', 'raid', 'guard', 'hold', 'attack'],
 };
 
 export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => boolean): Proposal | null {
@@ -50,7 +50,7 @@ export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => bool
         const h = s.units.find((u) => u.type === 'harv' && sim.enemy(u.owner, me) && sim.sees(p.team, u.x, u.y) && foes(u.x, u.y, 8) < worth * 0.4);
         if (h) return { o, plan, mode: 'raid', x: h.x, y: h.y };
       }
-      if (plan === 'hold' && s.weather.phase === 1 && worth > 900) {
+      if (plan === 'hold' && s.weather.kind === 'thunder' && s.weather.phase === 1 && worth > 900) {
         const river = makeRiver(s.seed);
         const at = BRIDGES.map((u) => river.at(u)).sort((a, b) => sq(a.x - p.sx, a.y - p.sy) - sq(b.x - p.sx, b.y - p.sy))[0];
         // net aan onze kant van de brug
@@ -59,9 +59,11 @@ export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => bool
         const l = Math.sqrt(dx * dx + dy * dy) || 1;
         return { o, plan, mode: 'hold', x: at.x + (dx / l) * 6, y: at.y + (dy / l) * 6 };
       }
-      if (plan === 'attack' && worth > (of.trait === 'bold' ? 2200 : 3200)) {
+      // In de mist kun je een sterkere vijand verrassen, als er nog tijd genoeg is.
+      const mist = s.weather.kind === 'fog' && s.weather.phase === 2 && s.weather.t > 35 * TPS;
+      if ((plan === 'ambush' && mist && worth > 1500) || (plan === 'attack' && worth > (of.trait === 'bold' ? 2200 : 3200))) {
         let best: { x: number; y: number } | null = null;
-        let bw = worth * (of.trait === 'bold' ? 0.9 : 0.6);
+        let bw = worth * (plan === 'ambush' ? 1.1 : of.trait === 'bold' ? 0.9 : 0.6);
         for (const b of s.buildings) {
           if (!sim.enemy(b.owner, me) || !(b.seen & (1 << p.team)) || b.type === 'turret' || b.type === 'rod') continue;
           const w = foes(b.tx + 1, b.ty + 1, 9);

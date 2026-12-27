@@ -99,6 +99,11 @@ div.stats { display: flex; gap: 14px; padding: 0 14px; }
 .weather[data-phase="1"] .dial { --c: #9fb4bf; }
 .weather[data-phase="2"] .dial { --c: #6fd3ff; }
 .weather[data-phase="3"] .dial { --c: #4fa8bd; }
+.weather:not([data-phase="0"])[data-sky="sand"] .dial { --c: #e8b266; }
+.weather:not([data-phase="0"])[data-sky="frost"] .dial { --c: #cfeeff; }
+.weather:not([data-phase="0"])[data-sky="fog"] .dial { --c: #9aa9aa; }
+.storm-at[data-kind="sand"] { background: #5a4322; }
+.storm-at[data-kind="sand"]::after { border-left-color: #ffd79a; }
 .icon { width: 46px; min-height: 46px; display: grid; place-items: center; flex: none; }
 .icon:hover { background: var(--raise); }
 

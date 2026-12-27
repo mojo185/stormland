@@ -1,7 +1,7 @@
 // Namen, teksten en kleuren. De spelregels verwijzen hier nooit naar: een andere wereld
 // (modern, fantasy, sciencefiction) of taal is een ander bestand met dezelfde vorm.
 
-import type { BuildingType, Faction, PowerType, Trait, UnitType } from './sim/rules';
+import type { BuildingType, Faction, PowerType, Sky, Trait, UnitType } from './sim/rules';
 import type { Lesson } from './sim/character';
 import type { Plan } from './ai/advisor';
 import type { Difficulty, OfficerMode, ReportKey } from './sim/state';
@@ -41,17 +41,34 @@ export const BUILDING_TEXT: Record<BuildingType, { name: string; info: string }>
 };
 
 export const POWER_TEXT: Record<PowerType, { name: string; info: string }> = {
-  steer: { name: 'Stuur de storm', info: 'De storm trekt naar de plek die je kiest.' },
+  steer: { name: 'Stuur de storm', info: 'De storm of zandstorm trekt naar de plek die je kiest.' },
   bolt: { name: 'Blikseminslag', info: 'Zes inslagen op één plek. Laat fulguriet achter.' },
-  river: { name: 'Keer het water', info: 'Rivier vol of juist droog, 28 seconden lang.' },
+  river: { name: 'Keer het water', info: 'Rivier vol of juist droog, 28 seconden lang. Breekt ook het ijs.' },
 };
 
-export const PHASE_TEXT = [
-  { name: 'Droogte', info: 'Rivier droog: overal oversteken' },
-  { name: 'Opbouw', info: 'Rivier loopt vol over' },
-  { name: 'Storm', info: 'Rivier vol: alleen via de bruggen' },
-  { name: 'Nasleep', info: 'Rivier vol, valt droog over' },
-];
+/** Weerbericht. phases: opbouw, hoogtepunt en nasleep; bij de eerste en laatste zet het scherm de tijd erachter. */
+export const SKY_TEXT: Record<Sky, { name: string; start: string; phases: [string, string][]; line: Record<Trait, string> }> = {
+  thunder: {
+    name: 'onweer', start: 'De storm barst los. Bekijk hem',
+    phases: [['Opbouw', 'Rivier loopt vol over'], ['Onweer', 'Rivier vol: alleen via de bruggen'], ['Nasleep', 'Rivier vol, valt droog over']],
+    line: { bold: 'Bliksem? Ik noem dat verlichting.', careful: 'Blijf uit de bedding. Alleen over de bruggen.', cunning: 'Bliksem maakt glas. Glas maakt ons rijk.' },
+  },
+  sand: {
+    name: 'zandstorm', start: 'De zandstorm rolt binnen. Bekijk hem',
+    phases: [['Zand op komst', 'Zandstorm steekt op over'], ['Zandstorm', 'In het zand zie je half zo ver'], ['Zand gaat liggen', 'Lucht is helder over']],
+    line: { bold: 'Ik zie niets. Zij ook niet. Vooruit!', careful: 'Hou elkaar in het oog in dat zand.', cunning: 'In het zand hoort niemand ons aankomen.' },
+  },
+  frost: {
+    name: 'vorst', start: 'De rivier is dichtgevroren: je kunt overal oversteken',
+    phases: [['Het koelt af', 'Rivier bevriest over'], ['Vorst', 'Overal over het ijs, maar trager'], ['Dooi', 'Rivier vol, valt droog over']],
+    line: { bold: 'IJs! Een brug zo breed als de rivier.', careful: 'Het ijs houdt, maar niet eeuwig.', cunning: 'Nu bewaakt niemand de goede oever.' },
+  },
+  fog: {
+    name: 'mist', start: 'Dichte mist: iedereen ziet veel minder ver',
+    phases: [['Mist op komst', 'Dichte mist over'], ['Mist', 'Je ziet veel minder ver'], ['Mist lost op', 'Lucht is helder over']],
+    line: { bold: 'Dan vechten we van dichtbij.', careful: 'Ik zie niets. Zet wachten uit.', cunning: 'Mist. Mijn lievelingsweer.' },
+  },
+};
 
 export const TRAIT_TEXT: Record<Trait, { name: string; info: string }> = {
   bold: { name: 'Dapper', info: 'Meer schade, trekt zich laat terug' },
@@ -118,6 +135,12 @@ export const LOOK = {
   crystal: '#7ff5dc',
   hull: { keer: ['#5d6970', '#414b52', '#8b979b'], rider: ['#cbb893', '#7d6547', '#eadfc4'] } as Record<Faction, string[]>,
   /** zon, lucht en mist per weerfase */
+  /** Licht op het hoogtepunt van ander weer dan onweer. */
+  sky: {
+    sand: { sun: '#ffc27a', power: 2.4, sky: '#c9a878', ground: '#7d6238', amb: 1.25, back: '#33291c' },
+    frost: { sun: '#dcebff', power: 2.7, sky: '#b9d4e8', ground: '#7f8f9c', amb: 1.4, back: '#28353f' },
+    fog: { sun: '#d5dcda', power: 1.3, sky: '#a9b8b8', ground: '#66706a', amb: 1.7, back: '#2b3537' },
+  },
   light: [
     { sun: '#ffe2b0', power: 3.1, sky: '#a9c3cf', ground: '#7a6a50', amb: 1.15, back: '#26343a' },
     { sun: '#e8cfae', power: 2.3, sky: '#8fa3b0', ground: '#5f5a4c', amb: 1.1, back: '#202b31' },
@@ -146,6 +169,7 @@ export const LESSON_TEXT: Record<Lesson, { name: string; info: string; line: Rec
 };
 
 export const PLAN_TEXT: Record<Plan, Record<Trait, string>> = {
+  ambush: { bold: 'In deze mist zien ze ons nooit komen. Zal ik?', careful: 'De mist dekt ons. Ik kan ze verrassen.', cunning: 'Mist! Ik sta voor hun deur voor ze het weten. Zal ik?' },
   raid: { bold: 'Hun oogster staat voor het grijpen. Zal ik?', careful: 'Hun oogster is onbewaakt. Een korte uitval kan.', cunning: 'Ik zie een oogster zonder oppas. Zal ik?' },
   attack: { bold: 'We zijn sterk genoeg. Laat me aanvallen!', careful: 'We hebben nu het overwicht. Ik kan oprukken.', cunning: 'Ik weet een zwakke plek in hun basis. Zal ik?' },
   guard: { bold: 'Ze zitten bij de basis! Mag ik erop af?', careful: 'De basis ligt open. Ik wil terug om te bewaken.', cunning: 'Ze sluipen rond onze basis. Zal ik ze verrassen?' },

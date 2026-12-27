@@ -149,6 +149,85 @@ describe('spelkern', () => {
     expect(u.hp).toBeLessThan(u.max);
   });
 
+  /** Zet de droogte op haar laatste tel, met dit weer op komst. */
+  const brew = (sim: Sim, kind: 'sand' | 'frost' | 'fog') => {
+    sim.s.weather.kind = kind;
+    sim.s.weather.t = 1;
+    for (let i = 0; i < PHASES[1].ticks + 60; i++) sim.step([]);
+    expect(sim.s.weather.phase).toBe(2);
+  };
+  const riverTile = (sim: Sim) => {
+    const k = sim.s.tiles.indexOf(T.RIVER);
+    return [(k % sim.s.w) + 0.5, Math.floor(k / sim.s.w) + 0.5];
+  };
+
+  it('vorst legt draagkrachtig ijs op de rivier, en dooi maakt er diep water van', () => {
+    const sim = Sim.create(cfg(4));
+    brew(sim, 'frost');
+    const [x, y] = riverTile(sim);
+    expect(sim.s.weather.water).toBe(1);
+    expect(sim.nav.blocked(x, y, false)).toBe(false);
+    let warned = 0;
+    while (sim.s.weather.phase === 2) {
+      sim.step([]);
+      if (sim.events.some((e) => e.e === 'flood')) warned++;
+    }
+    expect(warned).toBe(1);
+    const u = sim.addUnit(0, 'tank', x, y);
+    for (let i = 0; i < 40; i++) sim.step([]);
+    expect(sim.nav.blocked(x, y, false)).toBe(true);
+    expect(u.hp).toBeLessThan(u.max);
+  });
+
+  it('wie het water keert breekt het ijs', () => {
+    const sim = Sim.create(cfg(4));
+    brew(sim, 'frost');
+    const [x, y] = riverTile(sim);
+    sim.addBuilding(0, 'weather', 8, 60).build = 0;
+    sim.s.players[0].charge = 100;
+    sim.step([{ p: 0, c: { k: 'power', p: 'river', x: 1, y: 1 } }]);
+    for (let i = 0; i < 40; i++) sim.step([]);
+    expect(sim.nav.blocked(x, y, false)).toBe(true);
+    for (let i = 0; i < 320; i++) sim.step([]);
+    expect(sim.nav.blocked(x, y, false)).toBe(false);
+  });
+
+  it('mist en zand beperken het zicht, en de rivier blijft dan droog', () => {
+    const seen = (sim: Sim) => {
+      sim.s.units = [];
+      sim.addUnit(0, 'tank', 44, 44);
+      sim.vision();
+      return sim.s.vis[0].filter((v) => v === 2).length;
+    };
+    const clear = seen(Sim.create(cfg(4)));
+    for (const kind of ['fog', 'sand'] as const) {
+      const sim = Sim.create(cfg(4));
+      brew(sim, kind);
+      Object.assign(sim.s.weather, { x: 44, y: 44 });
+      expect(seen(sim)).toBeLessThan(clear * 0.75);
+      expect(sim.nav.blocked(...(riverTile(sim) as [number, number]), false)).toBe(false);
+    }
+  });
+
+  it('begint met onweer en herhaalt nooit hetzelfde weer', () => {
+    const all = new Set<string>();
+    for (let seed = 1; seed <= 3; seed++) {
+      const sim = Sim.create(cfg(seed));
+      expect(sim.s.weather.kind).toBe('thunder');
+      let last = '';
+      for (let n = 0; n < 5; n++) {
+        expect(sim.s.weather.kind).not.toBe(last);
+        all.add((last = sim.s.weather.kind));
+        for (const ph of [1, 2, 3, 0]) {
+          sim.s.weather.t = 1;
+          sim.step([]);
+          expect(sim.s.weather.phase).toBe(ph);
+        }
+      }
+    }
+    expect(all.size).toBe(4);
+  });
+
   it('elke storm trekt langs beide bases', () => {
     for (let seed = 1; seed <= 12; seed++) {
       const sim = Sim.create(cfg(seed * 31));

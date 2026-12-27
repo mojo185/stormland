@@ -3,10 +3,10 @@
 
 import {
   BUILDINGS, BUILD_RADIUS, CHARGE_MAX, HARV_CAP, HARV_RATE, LEVEL_XP, MAX_LEVEL, MAX_OFFICERS, OFFICER_COST,
-  OFFICER_RESPAWN, REPAIR_COST, SELL_REFUND, START_CREDITS, STORM_RADIUS, TPS, UNITS, buildTicks, buildingHp,
+  OFFICER_RESPAWN, REPAIR_COST, SAND_RADIUS, SELL_REFUND, START_CREDITS, STORM_RADIUS, TPS, UNITS, buildTicks, buildingHp,
   trainTicks, unitCost, unitHp,
 } from './rules';
-import type { BuildingType, Trait, UnitType, Weapon } from './rules';
+import type { BuildingType, Faction, Trait, UnitType, Weapon } from './rules';
 import { T, generateMap, rand } from './mapgen';
 import { Nav } from './nav';
 import type { Building, Cmd, MatchCfg, Officer, Player, PlayerCmd, Shot, SimEvent, State, Unit } from './state';
@@ -128,7 +128,26 @@ export class Sim {
     if (w.intensity < 0.45) return false;
     const dx = x - w.x;
     const dy = y - w.y;
-    return dx * dx + dy * dy < STORM_RADIUS * STORM_RADIUS;
+    const r = this.cellRadius();
+    return dx * dx + dy * dy < r * r;
+  }
+  /** Waaruit de rondtrekkende cel nu bestaat. */
+  front(): 'thunder' | 'sand' {
+    const w = this.s.weather;
+    return w.kind === 'sand' && w.phase > 0 ? 'sand' : 'thunder';
+  }
+  cellRadius(): number {
+    return this.front() === 'sand' ? SAND_RADIUS : STORM_RADIUS;
+  }
+  /** Hoeveel van het normale zicht er op een plek overblijft. */
+  clarity(x: number, y: number, faction: Faction, building = false): number {
+    const w = this.s.weather;
+    let m = w.kind === 'fog' ? 1 - (building ? 0.3 : 0.45) * w.veil : 1;
+    if (this.inStorm(x, y)) {
+      if (this.front() === 'sand') m *= building ? 0.7 : faction === 'rider' ? 0.7 : 0.5;
+      else if (!building && faction === 'keer') m *= 0.65;
+    }
+    return m;
   }
   distB(b: Building, x: number, y: number): number {
     const dx = Math.max(b.tx - x, 0, x - b.tx - b.size);
@@ -890,6 +909,8 @@ export class Sim {
     if (p.faction === 'rider') v *= storm ? 1.35 : 1.06;
     const of = this.officerOf(u);
     if (storm && p.faction !== 'rider' && u.shield <= s.tick && !(of && knows(of, 'storm'))) v *= 0.85;
+    // Vorst: iedereen op de grond glijdt en ploetert.
+    if (s.weather.kind === 'frost' && !d.hover) v *= 1 - 0.15 * s.weather.veil;
     if (of) v *= speedBonus(this, of);
     this.face(u, dx, dy);
     if (!u.target) [u.ax, u.ay] = turn(u.ax, u.ay, u.fx, u.fy, 0.3);
@@ -1054,11 +1075,13 @@ export class Sim {
     };
     for (const u of s.units) {
       const p = s.players[u.owner];
-      let r = UNITS[u.type].sight;
-      if (this.inStorm(u.x, u.y) && p.faction === 'keer') r *= 0.65;
-      mark(p.team, u.x, u.y, r);
+      mark(p.team, u.x, u.y, UNITS[u.type].sight * this.clarity(u.x, u.y, p.faction));
     }
-    for (const b of s.buildings) mark(this.team(b.owner), b.tx + b.size / 2, b.ty + b.size / 2, b.build > 0 ? 2.5 : BUILDINGS[b.type].sight);
+    for (const b of s.buildings) {
+      const x = b.tx + b.size / 2;
+      const y = b.ty + b.size / 2;
+      mark(this.team(b.owner), x, y, b.build > 0 ? 2.5 : BUILDINGS[b.type].sight * this.clarity(x, y, s.players[b.owner].faction, true));
+    }
     for (const b of s.buildings)
       for (let t = 0; t < s.vis.length; t++)
         if (!(b.seen & (1 << t)))

@@ -4,6 +4,7 @@ export class Audio {
   private out!: GainNode;
   private noise!: AudioBuffer;
   private wind!: GainNode;
+  private tint!: BiquadFilterNode;
   private last = new Map<string, number>();
   on = true;
 
@@ -44,13 +45,16 @@ export class Audio {
     const f = c.createBiquadFilter();
     f.type = 'lowpass';
     f.frequency.value = 420;
+    this.tint = f;
     this.wind = c.createGain();
     this.wind.gain.value = 0.02;
     w.connect(f).connect(this.wind).connect(this.out);
     w.start();
   }
-  storm(level: number) {
-    if (this.ctx) this.wind.gain.setTargetAtTime(0.015 + level * 0.16, this.ctx.currentTime, 0.6);
+  storm(level: number, hiss = 0) {
+    if (!this.ctx) return;
+    this.tint.frequency.setTargetAtTime(420 + hiss * 900, this.ctx.currentTime, 0.6);
+    this.wind.gain.setTargetAtTime(0.015 + level * 0.16, this.ctx.currentTime, 0.6);
   }
   private burst(freq: number, dur: number, vol: number, type: BiquadFilterType = 'lowpass', sweep = 0.3) {
     const c = this.ctx!;

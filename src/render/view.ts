@@ -178,6 +178,7 @@ export class View {
     let h = this.world!.at(x, y);
     if (UNITS[u.type].hover) h = Math.max(h, this.world!.waterY) + 0.06;
     else if (this.world && h < -0.15 && this.onBridge(x, y)) h = 0.17;
+    else if (U.ice.value > 0.5) h = Math.max(h, this.world!.waterY);
     return new THREE.Vector3(x, h, y);
   }
   private tiles: Uint8Array | null = null;
@@ -283,7 +284,8 @@ export class View {
   }
 
   private light(s: State, dt: number) {
-    const L = LOOK.light[s.weather.phase];
+    const w = s.weather;
+    const L = w.phase === 2 && w.kind !== 'thunder' ? LOOK.sky[w.kind] : LOOK.light[w.phase === 3 && w.kind !== 'thunder' ? 1 : w.phase];
     const k = Math.min(1, dt * 0.8);
     const c = new THREE.Color();
     this.sun.color.lerp(c.set(L.sun), k);

@@ -35,6 +35,7 @@ export const ICON: Record<string, string> = {
   repair: svg('M14 6a4 4 0 015 5l-9 9-3-3 9-9zM5 7l3 3'),
   sell: svg('M12 4v16M16 7.500C15 6 9 5.500 9 9s7 2.500 7 6-6 3-7.500 1'),
   steer: '<svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke-linecap="round" stroke-width="3.500"><path d="M8 18c0-14 28-14 28 0 0 10-16 10-16 2 0-5 8-5 8-1" stroke="#cfe6ee"/><path d="M12 32h22M18 40h12" stroke="#7fa9b8"/><path d="M34 26l7 6-7 6" stroke="#ffb14d"/></svg>',
+  gust: '<svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="#ffd79a" stroke-width="3.500" stroke-linecap="round"><path d="M7 18h22a5 5 0 10-5-5M7 26h30a5 5 0 11-5 5M7 34h15a4 4 0 11-4 4"/></svg>',
   bolt: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20a9 9 0 0114-9 10 10 0 0115 8 6 6 0 01-1 11H14a6 6 0 01-4-10z" fill="#5f7a88"/><path d="M27 18L16 32h8l-4 13 13-17h-8z" fill="#bffcf0"/></svg>',
   river: '<svg viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke-linecap="round" stroke-width="3.500"><path d="M6 22q6-6 12 0t12 0 12 0M6 32q6-6 12 0t12 0 12 0M6 42q6-6 12 0t12 0 12 0" stroke="#4fa8bd"/><path d="M24 15V4m-5 5l5-5 5 5" stroke="#ffb14d"/></svg>',
 };
