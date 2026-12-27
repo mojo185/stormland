@@ -1,6 +1,6 @@
 // Materialen, terrein, water en storm.
 import * as THREE from 'three';
-import { BRIDGES, MAP_SIZE, RIVER_HALF, T, makeNoise, makeRiver } from '../sim/mapgen';
+import { MAP_SIZE, T, makeNoise, makeRiver } from '../sim/mapgen';
 import type { State } from '../sim/state';
 import { SAND_RADIUS, STORM_RADIUS } from '../sim/rules';
 import { LOOK } from '../theme';
@@ -93,7 +93,7 @@ export class World {
     const w = s.w;
     this.n = w * SUB + 1;
     this.heights = new Float32Array(this.n * this.n);
-    const river = makeRiver(s.seed);
+    const river = makeRiver(s.seed, s.map);
     const r = { rng: s.seed ^ 0x99 };
     const bump = makeNoise(r, 40);
     const wide = makeNoise(r, 9);
@@ -103,13 +103,12 @@ export class World {
       for (let i = 0; i < this.n; i++) {
         const x = i / SUB;
         const y = j / SUB;
-        const [u, v] = river.uv(x, y);
-        const off = Math.abs(v - river.mid(u));
+        const off = river.edge(x, y);
         let h = (bump(x / w, y / w) - 0.5) * 0.22 + (wide(x / w, y / w) - 0.5) * 0.25;
         let rock = 0;
         for (const [a, b] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) if (tile(Math.floor(x + a), Math.floor(y + b)) === T.ROCK) rock += 0.25;
         h += rock * (1.1 + bump(y / w, x / w) * 1.7);
-        const bank = Math.max(0, Math.min(1, (RIVER_HALF + 0.55 - off) / 1.5));
+        const bank = Math.max(0, Math.min(1, (0.55 - off) / 1.5));
         const e = bank * bank * (3 - 2 * bank);
         h = h * (1 - e) + (-1.05 + (bump(x / w, y / w) - 0.5) * 0.3) * e;
         this.heights[j * this.n + i] = h;
@@ -127,15 +126,14 @@ export class World {
         const q = [[i, j], [i, j + 1], [i + 1, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]];
         const cx = (i + 0.5) / SUB;
         const cy = (j + 0.5) / SUB;
-        const [u, v] = river.uv(cx, cy);
-        const off = Math.abs(v - river.mid(u));
+        const off = river.edge(cx, cy);
         const t = tile(Math.floor(cx), Math.floor(cy));
         for (let tri = 0; tri < 2; tri++) {
           // grens tussen zand en gras rafelig maken in plaats van langs de tegels
           const jx = cx + (bump(cy / w, cx / w) - 0.5) * 3.2 + (tri ? 0.12 : -0.12);
           const jy = cy + (bump(1 - cx / w, cy / w) - 0.5) * 3.2;
           const soft = tile(Math.floor(jx), Math.floor(jy));
-          const kind = off < RIVER_HALF + 0.2 ? 'bed' : t === T.ROCK ? 'rock' : t === T.BRIDGE || soft === T.SAND || soft === T.RIVER ? 'sand' : 'grass';
+          const kind = off < 0.2 ? 'bed' : t === T.ROCK ? 'rock' : t === T.BRIDGE || soft === T.SAND || soft === T.RIVER ? 'sand' : 'grass';
           const m = wide(cx / w, cy / w) * 1.6 + bump(((cx * 7) % w) / w, ((cy * 5 + tri * 3) % w) / w) * 1.6 - 0.1;
           c.copy(cols[kind][Math.max(0, Math.min(2, Math.floor(m)))]);
           c.lerp(cols[kind][0], 0.6);
@@ -160,10 +158,9 @@ export class World {
 
     this.scatter(s, r);
 
-    for (const u0 of BRIDGES) {
-      const at = river.at(u0);
+    for (const at of river.bridges) {
       // helling van de rivier ter plaatse, zodat de brug er haaks op staat
-      const m = new THREE.Mesh(bridgeModel(RIVER_HALF * 2 + 3.4), solid());
+      const m = new THREE.Mesh(bridgeModel(at.half * 2 + 3.4), solid());
       m.position.set(at.x, 0.08, at.y);
       m.rotation.y = Math.PI / 4;
       m.castShadow = m.receiveShadow = true;

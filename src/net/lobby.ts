@@ -2,6 +2,8 @@ import { PROTO } from '../sim/rules';
 import type { Faction } from '../sim/rules';
 import { matchCfg } from '../sim/state';
 import type { Difficulty, MatchCfg } from '../sim/state';
+import { MAP_IDS, mapId } from '../sim/mapgen';
+import type { MapId } from '../sim/mapgen';
 import { Match } from './match';
 import type { Msg, Slot, Transport } from './transport';
 
@@ -9,10 +11,15 @@ const slot = (team: number, kind: Slot['kind'], level: Difficulty = 'normal'): S
 const name = (n: unknown) => String(n ?? '').replace(/[<>&"]/g, '').trim().slice(0, 16) || 'Speler';
 const faction = (f: unknown): Faction => (f === 'rider' ? 'rider' : 'keer');
 
+/** Loot een kaart als er geen gekozen is. */
+export const drawMap = (m: MapId | 'any', seed: number): MapId => (m === 'any' ? MAP_IDS[(seed >>> 3) % MAP_IDS.length] : m);
+
 /** Wachtkamer: vier plaatsen, twee per kant. De host beslist; gasten vragen. */
 export class Lobby {
   slots: Slot[] = [];
   you = 0;
+  /** gekozen kaart; 'any' wordt pas bij de start geloot */
+  map: MapId | 'any' = 'any';
   match: Match | null = null;
   onChange: () => void = () => {};
   onStart: (m: Match) => void = () => {};
@@ -70,9 +77,10 @@ export class Lobby {
       this.host = from;
       this.slots = m.slots.slice(0, 4).map((s) => ({ ...s, name: s.name ? name(s.name) : '', faction: faction(s.faction) }));
       this.you = m.you;
+      this.map = m.map === 'any' ? 'any' : mapId(m.map);
       this.onChange();
     } else if (m.t === 'no' && !this.host) this.onRefused(m.why);
-    else if (m.t === 'start' && from === this.host) this.begin(new Match(m.cfg, m.you, { role: 'guest', net: this.net, host: from }));
+    else if (m.t === 'start' && from === this.host) this.begin(new Match({ ...m.cfg, map: mapId(m.cfg.map) }, m.you, { role: 'guest', net: this.net, host: from }));
   }
 
   private swap(i: number) {
@@ -87,7 +95,7 @@ export class Lobby {
   private publish() {
     this.you = this.slots.findIndex((s) => s.kind === 'human' && !s.peer);
     const pub = this.slots.map((s) => ({ ...s, peer: '' }));
-    this.slots.forEach((s, i) => s.peer && this.net.send({ t: 'lobby', slots: pub, you: i }, s.peer));
+    this.slots.forEach((s, i) => s.peer && this.net.send({ t: 'lobby', slots: pub, you: i, map: this.map }, s.peer));
     this.onChange();
   }
 
@@ -98,6 +106,11 @@ export class Lobby {
       this.slots[this.you].faction = f;
       this.publish();
     } else this.net.send({ t: 'set', faction: f }, this.host);
+  }
+  setMap(m: MapId | 'any') {
+    if (!this.isHost) return;
+    this.map = m;
+    this.publish();
   }
   swapSide() {
     if (this.isHost) {
@@ -132,7 +145,7 @@ export class Lobby {
   start(seed: number) {
     if (!this.canStart) return;
     const used = this.slots.filter((s) => s.kind === 'human' || s.kind === 'ai');
-    const cfg: MatchCfg = matchCfg(seed, used.map((s) => ({ name: s.kind === 'ai' ? '' : s.name, faction: s.faction, team: s.team, ...(s.kind === 'ai' ? { ai: s.level } : {}) })));
+    const cfg: MatchCfg = matchCfg(seed, used.map((s) => ({ name: s.kind === 'ai' ? '' : s.name, faction: s.faction, team: s.team, ...(s.kind === 'ai' ? { ai: s.level } : {}) })), drawMap(this.map, seed));
     const peers = new Map<string, number>();
     used.forEach((s, i) => {
       if (!s.peer) return;

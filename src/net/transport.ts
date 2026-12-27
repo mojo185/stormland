@@ -10,6 +10,7 @@ export interface Transport {
   close(): void;
 }
 
+import type { MapId } from '../sim/mapgen';
 import type { Difficulty, MatchCfg, PlayerCmd, Cmd } from '../sim/state';
 import type { Faction } from '../sim/rules';
 
@@ -25,7 +26,7 @@ export interface Slot {
 export type Msg =
   | { t: 'hi'; proto: number; name: string; faction: Faction }
   | { t: 'set'; faction?: Faction; swap?: 1 }
-  | { t: 'lobby'; slots: Slot[]; you: number }
+  | { t: 'lobby'; slots: Slot[]; you: number; map: MapId | 'any' }
   | { t: 'no'; why: 'full' | 'proto' | 'started' }
   | { t: 'start'; cfg: MatchCfg; you: number }
   | { t: 'f'; n: number; c: PlayerCmd[] }

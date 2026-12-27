@@ -1,9 +1,9 @@
 // Officieren die zelf een plan voorstellen. Kijkt alleen naar wat de speler ook kan zien, en doet
 // niets zonder toestemming: het voorstel wordt pas een gewone opdracht als de speler ja zegt.
 
-import { TPS, UNITS } from '../sim/rules';
+import { BUILDINGS, TPS, UNITS } from '../sim/rules';
 import type { Trait } from '../sim/rules';
-import { BRIDGES, makeRiver } from '../sim/mapgen';
+import { makeRiver } from '../sim/mapgen';
 import type { OfficerMode } from '../sim/state';
 import type { Sim } from '../sim/sim';
 import { sq } from '../sim/sim';
@@ -40,7 +40,7 @@ export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => bool
       sim.near(x, y, r, (u) => {
         if (sim.enemy(u.owner, me) && UNITS[u.type].weapon && sim.sees(p.team, u.x, u.y)) n += UNITS[u.type].cost;
       });
-      for (const b of s.buildings) if (b.type === 'turret' && sim.enemy(b.owner, me) && b.seen & (1 << p.team) && sim.distB(b, x, y) < r) n += 700;
+      for (const b of s.buildings) if (BUILDINGS[b.type].weapon && sim.enemy(b.owner, me) && b.seen & (1 << p.team) && sim.distB(b, x, y) < r) n += BUILDINGS[b.type].cost * 1.4;
       return n;
     };
     for (const plan of TASTE[of.trait]) {
@@ -51,8 +51,8 @@ export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => bool
         if (h) return { o, plan, mode: 'raid', x: h.x, y: h.y };
       }
       if (plan === 'hold' && s.weather.kind === 'thunder' && s.weather.phase === 1 && worth > 900) {
-        const river = makeRiver(s.seed);
-        const at = BRIDGES.map((u) => river.at(u)).sort((a, b) => sq(a.x - p.sx, a.y - p.sy) - sq(b.x - p.sx, b.y - p.sy))[0];
+        const river = makeRiver(s.seed, s.map);
+        const at = river.bridges.sort((a, b) => sq(a.x - p.sx, a.y - p.sy) - sq(b.x - p.sx, b.y - p.sy))[0];
         // net aan onze kant van de brug
         const dx = p.sx - at.x;
         const dy = p.sy - at.y;
@@ -65,7 +65,7 @@ export function propose(sim: Sim, me: number, skip: (o: number, p: Plan) => bool
         let best: { x: number; y: number } | null = null;
         let bw = worth * (plan === 'ambush' ? 1.1 : of.trait === 'bold' ? 0.9 : 0.6);
         for (const b of s.buildings) {
-          if (!sim.enemy(b.owner, me) || !(b.seen & (1 << p.team)) || b.type === 'turret' || b.type === 'rod') continue;
+          if (!sim.enemy(b.owner, me) || !(b.seen & (1 << p.team)) || BUILDINGS[b.type].weapon || b.type === 'rod') continue;
           const w = foes(b.tx + 1, b.ty + 1, 9);
           if (w < bw) {
             bw = w;

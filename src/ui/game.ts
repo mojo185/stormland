@@ -187,7 +187,7 @@ export class GameUi {
     const img = (k: string) => `<img alt="" draggable="false" src="${this.thumbs[k]}">`;
     if (t === 'build')
       for (const b of Object.keys(BUILDINGS) as BuildingType[]) {
-        if (!BUILDINGS[b].buildable) continue;
+        if (!BUILDINGS[b].buildable || (BUILDINGS[b].faction ?? this.me.faction) !== this.me.faction) continue;
         add(b, BUILDING_TEXT[b].name, BUILDING_TEXT[b].info, String(BUILDINGS[b].cost), img(b), () => {
           const c = this.view.toWorld(innerWidth / 2, innerHeight / 2);
           const n = BUILDINGS[b].size;
@@ -544,7 +544,7 @@ export class GameUi {
     return [...this.sel].filter((id) => this.sim.unit(id)?.owner === this.match.me);
   }
   private soldiers(): number[] {
-    return this.mine().filter((id) => UNITS[this.sim.unit(id)!.type].weapon || this.sim.unit(id)!.type === 'dome');
+    return this.mine().filter((id) => this.sim.unit(id)!.type !== 'harv');
   }
   private commandAt(x: number, y: number, o: Unit | Building | null, attack: boolean) {
     const ids = this.mine();

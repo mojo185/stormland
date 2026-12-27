@@ -2,7 +2,7 @@
 // Regels voor deze map: geen DOM, geen tijd, geen Math.random/sin/cos/atan2/pow.
 
 import {
-  BUILDINGS, BUILD_RADIUS, CHARGE_MAX, HARV_CAP, HARV_RATE, LEVEL_XP, MAX_LEVEL, MAX_OFFICERS, OFFICER_COST,
+  BUILDINGS, BUILD_RADIUS, DEPOT_RANGE, MEDIC_RANGE, STORM_POWER, CHARGE_MAX, HARV_CAP, HARV_RATE, LEVEL_XP, MAX_LEVEL, MAX_OFFICERS, OFFICER_COST,
   OFFICER_RESPAWN, REPAIR_COST, SAND_RADIUS, SELL_REFUND, START_CREDITS, STORM_RADIUS, TPS, UNITS, buildTicks, buildingHp,
   trainTicks, unitCost, unitHp,
 } from './rules';
@@ -35,9 +35,9 @@ export class Sim {
 
   static create(cfg: MatchCfg): Sim {
     const teams = [0, 1].map((t) => cfg.players.filter((p) => p.team === t).length);
-    const map = generateMap(cfg.seed, Math.max(1, ...teams));
+    const map = generateMap(cfg.seed, Math.max(1, ...teams), cfg.map);
     const s: State = {
-      proto: cfg.proto, tick: 0, seed: cfg.seed, rng: cfg.seed ^ 0x7a11, nextId: 1, w: map.w, h: map.h,
+      proto: cfg.proto, map: cfg.map, tick: 0, seed: cfg.seed, rng: cfg.seed ^ 0x7a11, nextId: 1, w: map.w, h: map.h,
       tiles: map.tiles, res: map.res, players: [], units: [], buildings: [], shots: [],
       weather: initWeather(map.w, map.h), vis: [new Uint8Array(map.w * map.h), new Uint8Array(map.w * map.h)], winner: -1,
     };
@@ -223,7 +223,7 @@ export class Sim {
   techOk(owner: number, t: BuildingType | UnitType): boolean {
     const d = t in BUILDINGS ? BUILDINGS[t as BuildingType] : UNITS[t as UnitType];
     const f = t in UNITS ? UNITS[t as UnitType] : undefined;
-    if (f?.faction && f.faction !== this.s.players[owner].faction) return false;
+    if (d.faction && d.faction !== this.s.players[owner].faction) return false;
     if (f && !this.has(owner, f.from)) return false;
     return !d.needs || this.has(owner, d.needs);
   }
@@ -525,10 +525,16 @@ export class Sim {
         this.events.push({ e: 'made', owner: b.owner, u: type, id: u.id });
       }
     }
+    if (b.type === 'depot' && !low && s.tick % 10 === 0)
+      this.near(b.tx + b.size / 2, b.ty + b.size / 2, DEPOT_RANGE, (u) => {
+        if (!this.enemy(u.owner, b.owner) && s.tick - u.hit > 2 * TPS) u.hp = Math.min(u.max, u.hp + u.max * 0.04);
+      });
     if (d.weapon) {
-      if (b.cd > 0 && (!low || s.tick % 2 === 0)) b.cd--;
-      const x = b.tx + 0.5;
-      const y = b.ty + 0.5;
+      // De vonkspits heeft in de storm geen stroom nodig en laadt sneller.
+      const wild = b.type === 'spire' && this.inStorm(b.tx + 0.5, b.ty + 0.5);
+      if (b.cd > 0 && (wild || !low || s.tick % 2 === 0)) b.cd = Math.max(0, b.cd - (wild ? STORM_POWER : 1));
+      const x = b.tx + b.size / 2;
+      const y = b.ty + b.size / 2;
       let t = this.byU.get(b.target) as Unit | undefined;
       if (!t || t.hp <= 0 || sq(t.x - x, t.y - y) > d.weapon.range * d.weapon.range) {
         t = undefined;
@@ -549,7 +555,7 @@ export class Sim {
         const l = Math.sqrt(sq(t.x - x, t.y - y)) || 1;
         b.ax = (t.x - x) / l;
         b.ay = (t.y - y) / l;
-        if (b.cd === 0) {
+        if (b.cd === 0 && (!d.weapon.min || l >= d.weapon.min)) {
           b.cd = d.weapon.cd;
           this.fire(d.weapon, b.type, b.owner, b.id, -1, x, y, t.id, t.x, t.y);
         }
@@ -582,13 +588,22 @@ export class Sim {
       const k = p.sx - u.x;
       const l = p.sy - u.y;
       if (k * k + l * l < 81 && !p.dead) u.hp = Math.min(u.max, u.hp + u.max * 0.03);
-      else if (u.shield > s.tick) u.hp = Math.min(u.max, u.hp + u.max * 0.015);
+      else if (u.shield > s.tick || (p.faction === 'rider' && this.inStorm(u.x, u.y))) u.hp = Math.min(u.max, u.hp + u.max * 0.015);
     }
 
     if (u.type === 'dome' && s.tick % 5 === 0)
       this.near(u.x, u.y, 4.2, (o) => {
         if (!this.enemy(o.owner, u.owner)) o.shield = s.tick + 6;
       });
+
+    // Een genist lapt iedereen in de buurt op, en herstelt langzaam gebouwen.
+    if (u.type === 'medic' && s.tick % 10 === 0) {
+      this.near(u.x, u.y, MEDIC_RANGE, (o) => {
+        if (o !== u && !this.enemy(o.owner, u.owner)) o.hp = Math.min(o.max, o.hp + (s.tick - o.hit > 2 * TPS ? 4 + o.max * 0.01 : 1));
+      });
+      for (const b of s.buildings)
+        if (b.hp > 0 && b.build === 0 && b.hp < b.max && !this.enemy(b.owner, u.owner) && this.distB(b, u.x, u.y) < MEDIC_RANGE) b.hp = Math.min(b.max, b.hp + 7);
+    }
 
     if (u.type === 'harv' && u.order === 'harvest') {
       this.harvest(u);
@@ -618,7 +633,7 @@ export class Sim {
       if ((s.tick + u.id) % 4 === 0 || !t) t = (s.tick + u.id) % 4 === 0 ? this.acquire(u, wp, wp.range) : t;
       u.target = t ? t.o.id : 0;
       const arrived = this.travel(u);
-      if (t && u.type !== 'arty') this.shootAt(u, wp, t);
+      if (t && wp.kind !== 'arty') this.shootAt(u, wp, t);
       if (arrived) this.idle(u);
       return;
     }
@@ -677,7 +692,7 @@ export class Sim {
         if (b.hp <= 0 || !this.enemy(b.owner, u.owner)) continue;
         const d = this.distB(b, u.x, u.y);
         if (d > r || (wp.min && d < wp.min)) continue;
-        const sc = wp.vs.build * 5 - d - 6 + (b.type === 'turret' ? 6 : 0) + (b.id === u.target ? 1 : 0);
+        const sc = wp.vs.build * 5 - d - 6 + (BUILDINGS[b.type].weapon ? 6 : 0) + (b.id === u.target ? 1 : 0);
         if (sc > bs) {
           bs = sc;
           best = b.id;
@@ -743,9 +758,10 @@ export class Sim {
   }
   private land(shot: Shot) {
     const wp = (shot.by in UNITS ? UNITS[shot.by as UnitType].weapon : BUILDINGS[shot.by as BuildingType].weapon)!;
+    const boost = shot.by === 'tempest' && this.inStorm(shot.x, shot.y) ? STORM_POWER : 1;
     if (wp.splash) {
       this.events.push({ e: 'hit', kind: shot.kind, x: shot.tx, y: shot.ty, r: wp.splash });
-      this.blast(shot.tx, shot.ty, wp.splash, wp.dmg, shot.owner, shot.src, shot.off, wp.vs);
+      this.blast(shot.tx, shot.ty, wp.splash, wp.dmg * boost, shot.owner, shot.src, shot.off, wp.vs);
       return;
     }
     const t = this.target(shot.target);
@@ -906,7 +922,7 @@ export class Sim {
     let v = (d.speed / TPS) * mult;
     const p = s.players[u.owner];
     const storm = this.inStorm(u.x, u.y);
-    if (p.faction === 'rider') v *= storm ? 1.35 : 1.06;
+    if (p.faction === 'rider') v *= storm ? 1.35 : 1.1;
     const of = this.officerOf(u);
     if (storm && p.faction !== 'rider' && u.shield <= s.tick && !(of && knows(of, 'storm'))) v *= 0.85;
     // Vorst: iedereen op de grond glijdt en ploetert.

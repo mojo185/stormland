@@ -67,7 +67,7 @@ function strength(sim: Sim, team: number, x: number, y: number, r: number): { fo
     if (UNITS[u.type].weapon) foe += UNITS[u.type].cost * (u.hp / u.max);
     else if (u.type === 'harv') harv++;
   });
-  for (const b of sim.s.buildings) if (b.type === 'turret' && b.build === 0 && sim.team(b.owner) !== team && b.seen & (1 << team) && sim.distB(b, x, y) < r) foe += BUILDINGS.turret.cost * 1.4 * (b.hp / b.max);
+  for (const b of sim.s.buildings) if (BUILDINGS[b.type].weapon && b.build === 0 && sim.team(b.owner) !== team && b.seen & (1 << team) && sim.distB(b, x, y) < r) foe += BUILDINGS[b.type].cost * 1.4 * (b.hp / b.max);
   return { foe, harv };
 }
 
@@ -293,7 +293,7 @@ function nearestSeen(sim: Sim, team: number, x: number, y: number, r: number): B
   let bd = r;
   for (const b of sim.s.buildings) {
     if (sim.team(b.owner) === team || !(b.seen & (1 << team))) continue;
-    const d = sim.distB(b, x, y) - (b.type === 'turret' ? 5 : 0);
+    const d = sim.distB(b, x, y) - (BUILDINGS[b.type].weapon ? 5 : 0);
     if (d < bd) {
       bd = d;
       best = b;

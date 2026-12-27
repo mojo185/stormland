@@ -69,7 +69,7 @@ export class Ai {
         if (u && credits >= UNITS[u].cost) {
           out.push({ k: 'train', u });
           credits -= UNITS[u].cost;
-        }
+        } else if (u && army.length > 14) break; // sparen voor zwaarder spul in plaats van alles aan infanterie uitgeven
       }
     }
 
@@ -155,7 +155,11 @@ export class Ai {
     if (count('refinery') < 2 && this.level !== 'easy') return 'refinery';
     if (!count('weather')) return 'weather';
     if (!count('rod')) return 'rod';
-    if (count('turret') < (this.level === 'easy' ? 2 : 4)) return 'turret';
+    if (count('turret') < (this.level === 'easy' ? 2 : 3)) return 'turret';
+    const own = me.faction === 'keer' ? 'bastion' : 'spire';
+    if (this.level !== 'easy' && !count(own)) return own;
+    if (this.level !== 'easy' && !count('depot')) return 'depot';
+    if (credits > L.second && count(own) < 2) return own;
     if (credits > L.second && count('factory') < L.fields + 1) return 'factory';
     if (credits > L.second && count('rod') < 3) return 'rod';
     if (credits > L.second * 1.3 && count('refinery') < 3) return 'refinery';
@@ -172,8 +176,8 @@ export class Ai {
     const fx = s.w / 2 - me.sx;
     const fy = s.h / 2 - me.sy;
     const fl = Math.sqrt(fx * fx + fy * fy) || 1;
-    if (t === 'turret') {
-      const i = mine.filter((b) => b.type === 'turret').length;
+    if (BUILDINGS[t].weapon) {
+      const i = mine.filter((b) => BUILDINGS[b.type].weapon).length;
       const side = [0, 5, -5, 9, -9][i % 5];
       gx += (fx / fl) * 9 - (fy / fl) * side;
       gy += (fy / fl) * 9 + (fx / fl) * side;
@@ -190,6 +194,9 @@ export class Ai {
           gy = y;
         }
       }
+    } else if (t === 'depot') {
+      gx += (fx / fl) * 6;
+      gy += (fy / fl) * 6;
     } else if (t !== 'rod') {
       gx -= (fx / fl) * 5;
       gy -= (fy / fl) * 5;
@@ -220,9 +227,11 @@ export class Ai {
     const n = (t: UnitType) => army.filter((u) => u.type === t).length;
     if (from === 'barracks') {
       if (army.length > 45) return null;
+      if (sim.techOk(this.p, 'medic') && army.length > 9 && n('medic') < army.length / 14) return 'medic';
+      if (sim.techOk(this.p, 'mortar') && n('mortar') < (inf > heavy ? 0.5 : 0.25) * n('rifle')) return 'mortar';
       return n('rocket') < n('rifle') * (heavy > inf ? 1.6 : 0.8) ? 'rocket' : 'rifle';
     }
-    const opts: [UnitType, number][] = [['tank', 5], ['buggy', inf > heavy ? 4 : 1.5], ['arty', 1.6], ['dome', 0.9], ['glider', 4]];
+    const opts: [UnitType, number][] = [['tank', 5], ['buggy', inf > heavy ? 4 : 1.5], ['arty', 1.6], ['dome', 0.9], ['glider', 3], ['bike', heavy >= inf ? 2 : 1], ['titan', 1.3], ['tempest', 2]];
     let best: UnitType | null = null;
     let bs = -1;
     for (const [t, w] of opts) {
@@ -243,7 +252,7 @@ export class Ai {
       .sort((a, b) => sq(a.tx - me.sx, a.ty - me.sy) - sq(b.tx - me.sx, b.ty - me.sy) || a.id - b.id);
   }
   private goal(sim: Sim): { x: number; y: number } {
-    const k = this.known(sim).filter((b) => b.type !== 'turret' && b.type !== 'rod');
+    const k = this.known(sim).filter((b) => !BUILDINGS[b.type].weapon && b.type !== 'rod');
     if (k.length) {
       const b = k[Math.min(k.length - 1, this.wave % 3)];
       return { x: b.tx + b.size / 2, y: b.ty + b.size / 2 };

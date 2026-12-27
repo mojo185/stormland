@@ -3,9 +3,12 @@ import * as THREE from 'three';
 import { U } from './world';
 import type { World } from './world';
 import type { SimEvent } from '../sim/state';
-import { TPS } from '../sim/rules';
+import { TPS, UNITS } from '../sim/rules';
+import type { BuildingType, UnitType } from '../sim/rules';
 
 const MAX = 1600;
+/** Hoogte waarop een schot vertrekt. */
+const MUZZLE: Partial<Record<UnitType | BuildingType, number>> = { rifle: 0.42, rocket: 0.42, mortar: 0.4, turret: 0.85, bastion: 1.35, spire: 2.2, titan: 0.85, tempest: 1.15 };
 interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; grow: number; r: number; g: number; b: number; a: number; grav: number }
 interface Flyer { kind: string; x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number; d: number; arc: number }
 
@@ -107,7 +110,7 @@ export class Fx {
   event(e: SimEvent, seen: (x: number, y: number) => boolean) {
     if (e.e === 'shot') {
       if (!seen(e.x, e.y) && !seen(e.tx, e.ty)) return;
-      const y = this.world.at(e.x, e.y) + (e.by === 'turret' ? 0.85 : e.by === 'rifle' || e.by === 'rocket' ? 0.42 : 0.55);
+      const y = this.world.at(e.x, e.y) + (MUZZLE[e.by] ?? 0.55);
       const ty = this.world.at(e.tx, e.ty) + 0.35;
       const l = Math.hypot(e.tx - e.x, e.ty - e.y) || 1;
       const mx = e.x + ((e.tx - e.x) / l) * 0.5;
@@ -131,7 +134,12 @@ export class Fx {
     } else if (e.e === 'hit') {
       if (!seen(e.x, e.y)) return;
       const y = this.world.at(e.x, e.y) + 0.35;
-      if (e.kind === 'arty') {
+      if (e.kind === 'arc' && e.r) {
+        this.spawn(e.x, y, e.y, 16, { color: '#a5fff0', spread: 4.5 * e.r, up: 1.2, size: 0.17, max: 0.35 });
+        this.mark(e.x, e.y, '#9ffff0', e.r, 0.25);
+      } else if (e.kind === 'arty' && e.r < 1.5) this.boom(e.x, e.y, 0.7);
+      else if (e.kind === 'shell' && e.r) this.boom(e.x, e.y, 0.95);
+      else if (e.kind === 'arty') {
         this.boom(e.x, e.y, 1.15);
         this.shake = Math.max(this.shake, 0.12);
       } else if (e.kind === 'bullet') this.spawn(e.x, y, e.y, 2, { color: '#ffe3a0', spread: 1.4, up: 1, size: 0.1, max: 0.2, grav: 5 });
@@ -139,7 +147,7 @@ export class Fx {
       else this.spawn(e.x, y, e.y, 7, { color: '#ffb14d', spread: 1.8, up: 1.6, size: 0.3, max: 0.28 });
     } else if (e.e === 'die') {
       if (!seen(e.x, e.y)) return;
-      if (e.what === 'rifle' || e.what === 'rocket') this.spawn(e.x, this.world.at(e.x, e.y) + 0.3, e.y, 7, { color: '#8a7d6c', spread: 0.9, up: 1, size: 0.3, max: 0.5, a: 0.6 });
+      if (e.what in UNITS && UNITS[e.what as UnitType].armor === 'inf') this.spawn(e.x, this.world.at(e.x, e.y) + 0.3, e.y, 7, { color: '#8a7d6c', spread: 0.9, up: 1, size: 0.3, max: 0.5, a: 0.6 });
       else if (e.big >= 1) {
         for (let i = 0; i < e.big * 2; i++) this.boom(e.x + (Math.random() - 0.5) * e.big, e.y + (Math.random() - 0.5) * e.big, 1 + e.big * 0.2);
         this.shake = Math.max(this.shake, 0.15 * e.big);

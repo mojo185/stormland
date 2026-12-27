@@ -280,7 +280,7 @@ export class View {
     this.adapt(dt);
   }
   private unitAims(t: UnitType) {
-    return t !== 'rifle' && t !== 'rocket';
+    return UNITS[t].armor !== 'inf';
   }
 
   private light(s: State, dt: number) {

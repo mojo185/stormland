@@ -4,15 +4,17 @@ import '@fontsource/saira-condensed/800.css';
 import './style.css';
 import { View, playerColor } from './render/view';
 import { Match } from './net/match';
-import { Lobby } from './net/lobby';
+import { Lobby, drawMap } from './net/lobby';
 import { cleanCode, makeCode, openRoom } from './net/p2p';
 import { matchCfg } from './sim/state';
+import { MAP_IDS, T, generateMap, mapId } from './sim/mapgen';
+import type { MapId } from './sim/mapgen';
 import type { Difficulty } from './sim/state';
 import type { Faction } from './sim/rules';
 import { GameUi, face } from './ui/game';
 import { Audio } from './ui/audio';
 import { el, h } from './ui/dom';
-import { FACTIONS, LESSON_TEXT, LEVEL_TEXT, TEAM_COLORS, officerName } from './theme';
+import { FACTIONS, LESSON_TEXT, LEVEL_TEXT, MAP_TEXT, TEAM_COLORS, officerName } from './theme';
 
 const ui = document.getElementById('ui')!;
 const audio = new Audio();
@@ -32,12 +34,13 @@ let match: Match;
 let game: GameUi | null = null;
 let lobby: Lobby | null = null;
 let screen: HTMLElement | null = null;
-let last: { faction: Faction; level: Difficulty } = { faction: 'keer', level: 'easy' };
+let last: { faction: Faction; level: Difficulty; map: MapId | 'any' } = { faction: 'keer', level: 'easy', map: 'delta' };
 let playerName = '';
 try {
   const s = JSON.parse(localStorage.getItem('stormland.me') ?? '{}');
   if (s.faction === 'rider') last.faction = 'rider';
   if (['easy', 'normal', 'hard'].includes(s.level)) last.level = s.level;
+  if (s.map) last.map = s.map === 'any' ? 'any' : mapId(s.map);
   playerName = String(s.name ?? '').slice(0, 16);
 } catch { /* geen opslag */ }
 const remember = () => {
@@ -89,9 +92,10 @@ function attract() {
   game?.dispose();
   game = null;
   match?.close();
-  match = new Match(matchCfg(seed(), [
+  const n = seed();
+  match = new Match(matchCfg(n, [
     { name: '', faction: 'keer', team: 0, ai: 'hard' }, { name: '', faction: 'rider', team: 1, ai: 'hard' },
-  ]), 0, { role: 'local' });
+  ], drawMap('any', n)), 0, { role: 'local' });
   // een stuk vooruitspoelen, zodat er meteen iets te zien is
   for (let i = 0; i < 80; i++) match.update(1 + i * 1999);
   match.onEvents = (e) => view.onTick(match.sim, e);
@@ -133,6 +137,52 @@ function factionPick(now: Faction, f: (q: Faction) => void) {
   return box;
 }
 
+/** Kaartvoorbeeld, getekend met de echte kaartgenerator. */
+const previews = new Map<string, HTMLCanvasElement>();
+function preview(m: MapId | 'any'): HTMLElement {
+  if (m === 'any') return el('span', 'mappic any', '?');
+  let c = previews.get(m);
+  if (!c) {
+    const g = generateMap(11, 1, m);
+    c = document.createElement('canvas');
+    c.width = g.w;
+    c.height = g.h;
+    const x = c.getContext('2d')!;
+    const img = x.createImageData(g.w, g.h);
+    const col: Record<number, number[]> = { [T.GRASS]: [88, 112, 72], [T.SAND]: [176, 148, 100], [T.ROCK]: [92, 90, 92], [T.TREE]: [48, 74, 54], [T.RIVER]: [62, 164, 204], [T.BRIDGE]: [240, 232, 214] };
+    g.tiles.forEach((t, i) => img.data.set([...(g.res[i] ? [110, 240, 215] : col[t]), 255], i * 4));
+    x.putImageData(img, 0, 0);
+    previews.set(m, c);
+  }
+  // een kopie, want het scherm kan opnieuw opgebouwd worden
+  const n = document.createElement('canvas');
+  n.width = c.width;
+  n.height = c.height;
+  n.className = 'mappic';
+  n.getContext('2d')!.drawImage(c, 0, 0);
+  return n;
+}
+function mapPick(now: MapId | 'any', f: ((m: MapId | 'any') => void) | null) {
+  const box = el('div', 'maps');
+  const draw = (cur: MapId | 'any') => {
+    box.replaceChildren(...(['any', ...MAP_IDS] as const).filter((m) => f || m === cur).map((m) => {
+      const b = h(f ? 'button' : 'div', `mapcard${m === cur ? ' on' : ''}`, preview(m), h('span', '', el('b', '', MAP_TEXT[m].name), el('small', '', MAP_TEXT[m].info)));
+      if (f) {
+        b.setAttribute('aria-pressed', String(m === cur));
+        b.onclick = () => {
+          audio.unlock();
+          audio.play('click');
+          f(m);
+          draw(m);
+        };
+      }
+      return b;
+    }));
+  };
+  draw(now);
+  return box;
+}
+
 function skirmish() {
   const levels = el('div', 'levels');
   const draw = () =>
@@ -147,15 +197,16 @@ function skirmish() {
       return b;
     }));
   draw();
-  show(sheet('Tegen de computer', menu, el('h3', '', 'Jouw kant'), factionPick(last.faction, (f) => (last.faction = f)), el('h3', '', 'Tegenstander'), levels, button('Start', startLocal, 'big go')));
+  show(sheet('Tegen de computer', menu, el('h3', '', 'Jouw kant'), factionPick(last.faction, (f) => (last.faction = f)), el('h3', '', 'Kaart'), mapPick(last.map, (m) => (last.map = m)), el('h3', '', 'Tegenstander'), levels, button('Start', startLocal, 'big go')));
 }
 function startLocal() {
   remember();
   match.close();
-  begin(new Match(matchCfg(seed(), [
+  const n = seed();
+  begin(new Match(matchCfg(n, [
     { name: 'Jij', faction: last.faction, team: 0 },
     { name: '', faction: last.faction === 'keer' ? 'rider' : 'keer', team: 1, ai: last.level },
-  ]), 0, { role: 'local' }));
+  ], drawMap(last.map, n)), 0, { role: 'local' }));
 }
 
 function help() {
@@ -164,7 +215,8 @@ function help() {
   show(sheet('Hoe speel je?', menu,
     p('Win', 'Vernietig alle gebouwen van je tegenstander.'),
     p('Fulguriet is je geld', 'Bliksem smelt zand tot fulguriet. Waar de storm langskomt ontstaan nieuwe velden, dus je oogsters volgen het weer.'),
-    p('De rivier ademt mee', 'In de droogte steek je overal over. In de storm staat het water hoog en zijn er alleen twee bruggen. Wie dan in de bedding staat, verdrinkt.'),
+    p('Twee kanten, eigen troepen', 'Keerders hebben de Kolos, de Koepelwagen, de Genist die alles herstelt en het Bastion. Stormruiters hebben de snelle Stormjager, de zwevende Stormglijder, de Vonkwagen en de Vonkspits. Die laatste twee zijn het sterkst in de storm.'),
+    p('De rivier ademt mee', 'In de droogte steek je overal over. In de storm staat het water hoog en kun je alleen over de bruggen. Wie dan in de bedding staat, verdrinkt.'),
     p('Elk weer speelt anders', 'Na het eerste onweer wisselt het weer, en bovenaan zie je wat eraan komt. In een zandstorm zie je weinig, maar het zand legt fulguriet bloot. Bij vorst loop je over het ijs, tot de dooi komt. In de mist ziet iedereen minder ver: goed voor een verrassingsaanval.'),
     p('Je officieren vechten zelf', 'Tik op een officier links in beeld en geef een opdracht: val aan, houd stand, plunder of bewaak. Ze winnen ervaring en maken hun troepen sterker.'),
     p('Elke officier heeft karakter', 'De knop naast het portret is hun eigen vaardigheid: stormloop, ingraven of rookgordijn. Ze leren van wat ze meemaken, onthouden wie hen versloeg en stellen soms zelf een plan voor. Tik dan op Doe maar of Nee.'),
@@ -233,6 +285,7 @@ async function enter(code: string, host: boolean) {
   }
   if (screen !== mine) return net.close();
   const l = (lobby = new Lobby(net, host, { name: playerName || (host ? 'Gastheer' : 'Gast'), faction: last.faction }));
+  l.map = last.map;
   let found = host;
   l.onChange = () => {
     found = true;
@@ -304,6 +357,10 @@ function room(l: Lobby, code: string) {
     last.faction = f;
     l.setFaction(f);
   }));
+  kids.push(el('h3', '', 'Kaart'), mapPick(l.map, l.isHost ? (m) => {
+    last.map = m;
+    l.setMap(m);
+  } : null));
   if (warn) kids.push(el('p', 'fine bad', warn));
   if (l.isHost) {
     const b = button(l.canStart ? 'Start de partij' : 'Wacht op een tegenstander', () => l.start(seed()), 'big go') as HTMLButtonElement;

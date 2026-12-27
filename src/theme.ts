@@ -3,17 +3,18 @@
 
 import type { BuildingType, Faction, PowerType, Sky, Trait, UnitType } from './sim/rules';
 import type { Lesson } from './sim/character';
+import type { MapId } from './sim/mapgen';
 import type { Plan } from './ai/advisor';
 import type { Difficulty, OfficerMode, ReportKey } from './sim/state';
 
 export const FACTIONS: Record<Faction, { name: string; line: string; traits: string[] }> = {
   keer: {
     name: 'Keerders', line: 'Bouwen dijken tegen de storm en geven geen meter prijs.',
-    traits: ['Sterkere eenheden en gebouwen', 'Koepelwagen beschermt en herstelt troepen', 'Traag en slecht zicht in de storm'],
+    traits: ['Sterkere eenheden en gebouwen', 'Eigen: Kolos, Koepelwagen, Genist en Bastion', 'Traag en slecht zicht in de storm'],
   },
   rider: {
     name: 'Stormruiters', line: 'Leven in de storm en slaan toe waar hij trekt.',
-    traits: ['Sneller, en nog sneller in de storm', 'Stormglijder zweeft over water', 'Bliksem deert ze niet, maar ze zijn lichter gebouwd'],
+    traits: ['Sneller, en nog sneller in de storm', 'Eigen: Stormjager, Stormglijder, Vonkwagen en Vonkspits', 'Bliksem deert ze niet, maar ze zijn lichter gebouwd'],
   },
 };
 
@@ -21,11 +22,16 @@ export const UNIT_TEXT: Record<UnitType, { name: string; info: string }> = {
   harv: { name: 'Glasoogster', info: 'Haalt fulguriet op. Weerloos.' },
   rifle: { name: 'Schutter', info: 'Goedkoop. Goed tegen infanterie.' },
   rocket: { name: 'Raketschutter', info: 'Goed tegen voertuigen en gebouwen.' },
+  mortar: { name: 'Mortier', info: 'Schiet over anderen heen. Raakt groepen infanterie.' },
+  medic: { name: 'Genist', info: 'Herstelt troepen en gebouwen in de buurt. Ongewapend.' },
   buggy: { name: 'Verkenner', info: 'Snel, ziet ver. Jaagt op infanterie.' },
+  bike: { name: 'Stormjager', info: 'Bliksemsnel met raketten. Goed tegen voertuigen, erg kwetsbaar.' },
   tank: { name: 'Tank', info: 'Stevige allrounder.' },
   arty: { name: 'Houwitser', info: 'Zeer groot bereik. Kwetsbaar dichtbij.' },
   dome: { name: 'Koepelwagen', info: 'Troepen eromheen krijgen 30% minder schade en herstellen.' },
   glider: { name: 'Stormglijder', info: 'Zweeft over water. Schiet met vonken.' },
+  titan: { name: 'Kolos', info: 'Rijdende vesting. Traag, bijna niet te stoppen.' },
+  tempest: { name: 'Vonkwagen', info: 'Bliksem die groepen raakt. In de storm de helft sterker.' },
   officer: { name: 'Officier', info: 'Leidt zijn troepen zelfstandig en maakt ze sterker.' },
 };
 
@@ -37,6 +43,9 @@ export const BUILDING_TEXT: Record<BuildingType, { name: string; info: string }>
   factory: { name: 'Fabriek', info: 'Bouwt voertuigen.' },
   weather: { name: 'Weertoren', info: 'Laadt op voor weerkrachten. Sneller in de storm.' },
   turret: { name: 'Geschuttoren', info: 'Verdedigt je basis. Heeft stroom nodig.' },
+  bastion: { name: 'Bastion', info: 'Zwaar geschut met groot bereik. Heeft veel stroom nodig.' },
+  spire: { name: 'Vonkspits', info: 'Raakt groepen met bliksem. Sneller in de storm, ook zonder stroom.' },
+  depot: { name: 'Herstelplaats', info: 'Herstelt al je troepen in de buurt als ze even niet vechten.' },
   rod: { name: 'Bliksemafleider', info: 'Vangt bliksem op en maakt er geld van.' },
 };
 
@@ -44,6 +53,15 @@ export const POWER_TEXT: Record<PowerType, { name: string; info: string }> = {
   steer: { name: 'Stuur de storm', info: 'De storm of zandstorm trekt naar de plek die je kiest.' },
   bolt: { name: 'Blikseminslag', info: 'Zes inslagen op één plek. Laat fulguriet achter.' },
   river: { name: 'Keer het water', info: 'Rivier vol of juist droog, 28 seconden lang. Breekt ook het ijs.' },
+};
+
+export const MAP_TEXT: Record<MapId | 'any', { name: string; info: string }> = {
+  any: { name: 'Willekeurig', info: 'Elke partij een verrassing' },
+  delta: { name: 'Rivierland', info: 'Eén brede rivier, twee bruggen' },
+  lake: { name: 'Glasmeer', info: 'Rijk eiland midden in een meer' },
+  twin: { name: 'Tweestroom', info: 'Rijk land tussen twee rivieren' },
+  ridge: { name: 'Hoogland', info: 'Rotsen, smalle passen en vaak vorst' },
+  dunes: { name: 'Duinen', info: 'Open zand, vier bruggen, vaak zandstorm' },
 };
 
 /** Weerbericht. phases: opbouw, hoogtepunt en nasleep; bij de eerste en laatste zet het scherm de tijd erachter. */

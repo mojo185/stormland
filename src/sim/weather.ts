@@ -2,7 +2,7 @@ import {
   FLOOD_WARN, FROST_REGROW, MAP_CRYSTAL_CAP, MAX_CRYSTAL, PHASES, POWERS, REGROW, REGROW_MAX, REGROW_TICKS, SKIES, SPREAD_CAP, TPS,
 } from './rules';
 import type { PowerType, Sky } from './rules';
-import { T, rand } from './mapgen';
+import { MAPS, T, rand } from './mapgen';
 import type { Weather } from './state';
 import type { Sim } from './sim';
 import { sq } from './sim';
@@ -20,7 +20,9 @@ const wide = (w: Weather) => w.kind === 'frost' || w.kind === 'fog';
 
 /** Het weer van de volgende ronde: nooit twee keer hetzelfde na elkaar. */
 function pickSky(sim: Sim, last: Sky): Sky {
-  const list = SKIES.filter((k) => k !== last);
+  // Weer dat bij de kaart past komt twee keer zo vaak voor.
+  const own = MAPS[sim.s.map].sky;
+  const list = [...SKIES, ...(own ? [own] : [])].filter((k) => k !== last);
   return list[Math.floor(rand(sim.s) * list.length)];
 }
 

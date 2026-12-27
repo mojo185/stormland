@@ -1,5 +1,6 @@
 import type { BuildingType, Faction, PowerType, ShotKind, Sky, Trait, UnitType } from './rules';
 import type { Lesson } from './character';
+import type { MapId } from './mapgen';
 import { PROTO } from './rules';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -13,10 +14,11 @@ export interface PlayerCfg {
 export interface MatchCfg {
   proto: number;
   seed: number;
+  map: MapId;
   players: PlayerCfg[];
 }
-export function matchCfg(seed: number, players: PlayerCfg[]): MatchCfg {
-  return { proto: PROTO, seed: seed | 0, players };
+export function matchCfg(seed: number, players: PlayerCfg[], map: MapId = 'delta'): MatchCfg {
+  return { proto: PROTO, seed: seed | 0, map, players };
 }
 
 export type Order = 'idle' | 'move' | 'amove' | 'attack' | 'harvest';
@@ -169,6 +171,7 @@ export interface Weather {
 
 export interface State {
   proto: number;
+  map: MapId;
   tick: number;
   seed: number;
   rng: number;

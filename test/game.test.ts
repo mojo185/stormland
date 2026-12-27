@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Sim } from '../src/sim/sim';
 import { hash, matchCfg, restore, snapshot } from '../src/sim/state';
 import type { PlayerCmd } from '../src/sim/state';
-import { T, generateMap } from '../src/sim/mapgen';
+import { MAP_IDS, T, generateMap } from '../src/sim/mapgen';
 import { Nav } from '../src/sim/nav';
 import { PHASES, UNITS } from '../src/sim/rules';
 import { Ai } from '../src/ai/ai';
@@ -90,9 +90,9 @@ describe('karakter van officieren', () => {
 
 describe('kaart', () => {
   it('is symmetrisch en altijd bereikbaar bij hoog water', () => {
-    for (let seed = 1; seed <= 60; seed++)
+    for (const map of MAP_IDS) for (let seed = 1; seed <= 25; seed++)
       for (const side of [1, 2]) {
-        const m = generateMap(seed * 7919, side);
+        const m = generateMap(seed * 7919, side, map);
         for (let i = 0; i < m.tiles.length; i++) {
           expect(m.res[i]).toBe(m.res[m.res.length - 1 - i]);
         }
@@ -190,6 +190,23 @@ describe('spelkern', () => {
     expect(sim.nav.blocked(x, y, false)).toBe(true);
     for (let i = 0; i < 320; i++) sim.step([]);
     expect(sim.nav.blocked(x, y, false)).toBe(false);
+  });
+
+  it('genist, herstelplaats en facties doen wat ze beloven', () => {
+    const sim = Sim.create(cfg(4));
+    const p = sim.s.players[0];
+    const hurt = sim.addUnit(0, 'tank', 44, 30);
+    hurt.hp = 100;
+    const far = sim.addUnit(0, 'tank', 60, 30);
+    far.hp = 100;
+    sim.addUnit(0, 'medic', 45, 30);
+    for (let i = 0; i < 50; i++) sim.step([]);
+    expect(hurt.hp).toBeGreaterThan(115);
+    expect(far.hp).toBe(100);
+    for (const b of ['turbine', 'factory', 'weather', 'barracks'] as const) sim.addBuilding(0, b, 4, 4).build = 0;
+    expect(p.faction).toBe('keer');
+    expect([sim.techOk(0, 'titan'), sim.techOk(0, 'bastion'), sim.techOk(0, 'medic')]).toEqual([true, true, true]);
+    expect([sim.techOk(0, 'bike'), sim.techOk(0, 'spire'), sim.techOk(0, 'tempest')]).toEqual([false, false, false]);
   });
 
   it('mist en zand beperken het zicht, en de rivier blijft dan droog', () => {
@@ -356,9 +373,14 @@ describe('multiplayer', () => {
     host.preset(true);
     await flush();
     expect(guest.slots.filter((s) => s.team === 0 && s.kind === 'human').length).toBe(2);
+    host.setMap('twin');
+    await flush();
+    expect(guest.map).toBe('twin');
     host.start(45);
     await flush();
     await run(host.match!, guest.match!, 5000);
+    expect(guest.match!.sim.s.map).toBe('twin');
+    expect(hash(guest.match!.sim.s)).toBe(hash(host.match!.sim.s));
     expect(host.match!.sim.s.players.length).toBe(4);
     expect(host.match!.sim.s.players.filter((p) => p.team === 1).length).toBe(2);
   });
