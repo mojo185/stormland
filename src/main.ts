@@ -16,6 +16,8 @@ import { FACTIONS, LEVEL_TEXT, TEAM_COLORS } from './theme';
 
 const ui = document.getElementById('ui')!;
 const audio = new Audio();
+/** Los voorbeeldbestand zonder netwerktoegang; zie `npm run build:preview`. */
+const PREVIEW = import.meta.env.MODE === 'preview';
 const seed = () => crypto.getRandomValues(new Uint32Array(1))[0] | 0;
 
 let view: View;
@@ -67,6 +69,21 @@ function sheet(title: string, back: (() => void) | null, ...kids: (Node | string
   return h('div', 'screen', h('div', 'sheet', head, ...kids));
 }
 
+/** Plek waar nu het meest gebeurt, voor de camera achter het menu. */
+function action(): [number, number] {
+  const s = match.sim.s;
+  let x = 0;
+  let y = 0;
+  let n = 0;
+  for (const u of s.units) {
+    const k = s.tick - u.hit < 60 ? 12 : u.type === 'officer' ? 1 : 0;
+    x += u.x * k;
+    y += u.y * k;
+    n += k;
+  }
+  return n ? [x / n, y / n + 2] : [44, 44];
+}
+
 /** Achter het menu speelt de computer een echte partij tegen zichzelf. */
 function attract() {
   game?.dispose();
@@ -76,10 +93,13 @@ function attract() {
     { name: '', faction: 'keer', team: 0, ai: 'hard' }, { name: '', faction: 'rider', team: 1, ai: 'hard' },
   ]), 0, { role: 'local' });
   // een stuk vooruitspoelen, zodat er meteen iets te zien is
-  for (let i = 0; i < 26; i++) match.update(1 + i * 1999);
+  for (let i = 0; i < 80; i++) match.update(1 + i * 1999);
   match.onEvents = (e) => view.onTick(match.sim, e);
   view.load(match.sim, -1);
   view.dist = 27;
+  const [x, y] = action();
+  view.tx = x;
+  view.ty = y;
 }
 
 function menu() {
@@ -88,7 +108,7 @@ function menu() {
     el('h1', '', 'Stormland'),
     el('p', 'tag', 'Het weer verandert het slagveld. Je officieren vechten zelf.'),
     button('Tegen de computer', skirmish),
-    button('Samen online', online),
+    ...(PREVIEW ? [el('p', 'fine', 'Samen online spelen werkt alleen in de versie op GitHub Pages.')] : [button('Samen online', () => online())]),
     button('Hoe speel je?', help, 'big quiet'),
   )));
 }
@@ -383,9 +403,9 @@ function loop(now: number) {
   match.update(now);
   if (!game) {
     // rustige camera langs de actie
-    const w = match.sim.s.weather;
-    view.tx += (w.x - view.tx) * dt * 0.12;
-    view.ty += (w.y + 3 - view.ty) * dt * 0.12;
+    const [x, y] = action();
+    view.tx += (x - view.tx) * dt * 0.25;
+    view.ty += (y - view.ty) * dt * 0.25;
     if (match.sim.s.winner >= 0) attract();
   }
   game?.frame(now, dt);

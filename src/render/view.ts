@@ -288,7 +288,7 @@ export class View {
     const sx = Math.round(this.tx);
     const sy = Math.round(this.ty);
     this.sun.target.position.set(sx, 0, sy - 2);
-    this.sun.position.set(sx - 22, 34, sy - 16);
+    this.sun.position.set(sx - 24, 34, sy + 12);
     const o = this.sun.shadow.camera;
     if (Math.abs(o.right - r) > 0.5) {
       o.left = o.bottom = -r;

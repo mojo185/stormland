@@ -70,7 +70,7 @@ export const MODE_TEXT: Record<OfficerMode, { name: string; info: string; status
   hold: { name: 'Houd stand', info: 'Verdedigt een plek', status: 'Houdt stand' },
   raid: { name: 'Plunder', info: 'Jaagt op vijandelijke oogsters', status: 'Plundert' },
   guard: { name: 'Bewaak basis', info: 'Beschermt basis en oogsters', status: 'Bewaakt basis' },
-  free: { name: 'Vrij', info: 'Jij stuurt de troepen zelf', status: 'Wacht op orders' },
+  free: { name: 'Vrij', info: 'Jij stuurt de troepen zelf', status: 'Vrij' },
 };
 export const STATE_TEXT = ['', 'Verzamelt', 'Trekt terug', 'Wacht storm af', 'Ter plaatse'];
 

@@ -8,17 +8,20 @@ import type { Sim } from '../sim/sim';
 import { sq } from '../sim/sim';
 
 const LEVEL = {
-  easy: { every: 45, army: 1700, grow: 400, harv: 2, pause: 100, powers: false, second: 9e9, fields: 1 },
-  normal: { every: 14, army: 3000, grow: 900, harv: 4, pause: 45, powers: true, second: 4500, fields: 1 },
-  hard: { every: 5, army: 3600, grow: 1100, harv: 6, pause: 15, powers: true, second: 2500, fields: 2 },
+  easy: { first: 360, every: 45, army: 1700, grow: 400, harv: 2, pause: 100, powers: false, second: 9e9, fields: 1 },
+  normal: { first: 240, every: 14, army: 3000, grow: 900, harv: 4, pause: 45, powers: true, second: 4500, fields: 1 },
+  hard: { first: 170, every: 5, army: 3600, grow: 1100, harv: 6, pause: 15, powers: true, second: 2500, fields: 2 },
 } as const;
 
 export class Ai {
   private wave = 0;
-  private nextAttack = 0;
+  private nextAttack: number;
   private target: { x: number; y: number } | null = null;
 
-  constructor(readonly p: number, readonly level: Difficulty) {}
+  constructor(readonly p: number, readonly level: Difficulty) {
+    // eerste aanval pas na een opbouwfase
+    this.nextAttack = LEVEL[level].first * TPS;
+  }
 
   think(sim: Sim): Cmd[] {
     const s = sim.s;

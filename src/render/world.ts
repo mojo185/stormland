@@ -107,9 +107,14 @@ export class World {
         const off = Math.abs(v - river.mid(u));
         const t = tile(Math.floor(cx), Math.floor(cy));
         for (let tri = 0; tri < 2; tri++) {
-          const kind = off < RIVER_HALF + 0.2 ? 'bed' : t === T.ROCK ? 'rock' : t === T.SAND || t === T.BRIDGE ? 'sand' : 'grass';
+          // grens tussen zand en gras rafelig maken in plaats van langs de tegels
+          const jx = cx + (bump(cy / w, cx / w) - 0.5) * 3.2 + (tri ? 0.12 : -0.12);
+          const jy = cy + (bump(1 - cx / w, cy / w) - 0.5) * 3.2;
+          const soft = tile(Math.floor(jx), Math.floor(jy));
+          const kind = off < RIVER_HALF + 0.2 ? 'bed' : t === T.ROCK ? 'rock' : t === T.BRIDGE || soft === T.SAND || soft === T.RIVER ? 'sand' : 'grass';
           const m = wide(cx / w, cy / w) * 1.6 + bump(((cx * 7) % w) / w, ((cy * 5 + tri * 3) % w) / w) * 1.6 - 0.1;
           c.copy(cols[kind][Math.max(0, Math.min(2, Math.floor(m)))]);
+          c.lerp(cols[kind][0], 0.6);
           c.offsetHSL(0, 0, (bump(((cy * 3) % w) / w, ((cx * 3) % w) / w) - 0.5) * 0.05);
           for (let k = 0; k < 3; k++) {
             const [a, b] = q[tri * 3 + k];
@@ -160,9 +165,9 @@ export class World {
           uniform float time;
           void main(){
             vec2 p = vW.xz; float a = dot(p, vec2(.707,.707)), b = dot(p, vec2(.707,-.707));
-            float n = sin(a*1.7 - time*2.2 + sin(b*2.1+time*.6)*1.3) * .5 + sin(a*3.9 - time*3.4 + b*1.6) * .3 + sin(b*5.3 + time*1.1) * .2;
-            vec3 c = mix(vec3(.05,.2,.25), vec3(.13,.36,.4), n*.5+.5);
-            c += smoothstep(.62,.8,n) * vec3(.35,.45,.45);
+            float n = sin(a*.9 - time*1.6 + sin(b*2.6+time*.5)*1.1) * .5 + sin(a*1.9 - time*2.5 + b*4.1) * .3 + sin(b*7.3 + sin(a*.7-time)*1.5) * .2;
+            vec3 c = mix(vec3(.035,.16,.21), vec3(.1,.31,.36), n*.5+.5);
+            c += (smoothstep(.5,.56,n) - smoothstep(.6,.68,n)) * vec3(.07,.11,.12);
             gl_FragColor = vec4(worldLight(c), .84);
             #include <colorspace_fragment>
           }`,
@@ -315,7 +320,7 @@ export class World {
     const v = team >= 0 ? s.vis[team] : null;
     const f = Math.min(1, dt * 6);
     for (let i = 0; i < this.fogNow.length; i++) {
-      const t = !v ? 1 : v[i] === 2 ? 1 : v[i] === 1 ? 0.46 : 0.045;
+      const t = !v ? 1 : v[i] === 2 ? 1 : v[i] === 1 ? 0.48 : 0.07;
       this.fogNow[i] += (t - this.fogNow[i]) * f;
       this.fogData[i] = this.fogNow[i] * 255;
     }
