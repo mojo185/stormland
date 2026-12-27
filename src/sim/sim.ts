@@ -922,7 +922,7 @@ export class Sim {
     let v = (d.speed / TPS) * mult;
     const p = s.players[u.owner];
     const storm = this.inStorm(u.x, u.y);
-    if (p.faction === 'rider') v *= storm ? 1.35 : 1.1;
+    if (p.faction === 'rider') v *= storm ? 1.3 : 1.07;
     const of = this.officerOf(u);
     if (storm && p.faction !== 'rider' && u.shield <= s.tick && !(of && knows(of, 'storm'))) v *= 0.85;
     // Vorst: iedereen op de grond glijdt en ploetert.

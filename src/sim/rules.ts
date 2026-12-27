@@ -2,7 +2,7 @@
 // die staan in src/theme.ts, zodat het thema los van de regels kan veranderen.
 
 /** Verhoog dit bij elke wijziging die de simulatie anders laat verlopen. */
-export const PROTO = 5;
+export const PROTO = 6;
 export const TPS = 10;
 
 export type Faction = 'keer' | 'rider';
@@ -77,7 +77,7 @@ export const UNITS: Record<UnitType, UnitDef> = {
   },
   bike: {
     cost: 350, hp: 170, speed: 5, sight: 8, armor: 'light', radius: 0.42, from: 'factory', faction: 'rider',
-    weapon: { kind: 'rocket', dmg: 30, range: 5.2, cd: 17, speed: 1.2, vs: { inf: 0.3, light: 1.1, heavy: 1, build: 0.6 } },
+    weapon: { kind: 'rocket', dmg: 34, range: 5.2, cd: 17, speed: 1.2, vs: { inf: 0.3, light: 1.1, heavy: 1, build: 0.6 } },
   },
   tank: {
     cost: 700, hp: 390, speed: 2.5, sight: 7, armor: 'heavy', radius: 0.55, from: 'factory',
@@ -89,8 +89,8 @@ export const UNITS: Record<UnitType, UnitDef> = {
   },
   dome: { cost: 700, hp: 340, speed: 2.4, sight: 7, armor: 'heavy', radius: 0.55, from: 'factory', needs: 'weather', faction: 'keer' },
   glider: {
-    cost: 750, hp: 230, speed: 3.6, sight: 8, armor: 'light', radius: 0.55, from: 'factory', needs: 'weather', faction: 'rider', hover: true,
-    weapon: { kind: 'arc', dmg: 24, range: 4.6, cd: 10, speed: 0, vs: { inf: 1, light: 1, heavy: 0.8, build: 0.7 } },
+    cost: 650, hp: 280, speed: 3.6, sight: 8, armor: 'light', radius: 0.55, from: 'factory', needs: 'weather', faction: 'rider', hover: true,
+    weapon: { kind: 'arc', dmg: 29, range: 4.6, cd: 10, speed: 0, vs: { inf: 1, light: 1, heavy: 0.8, build: 0.7 } },
   },
   titan: {
     cost: 1600, hp: 1150, speed: 1.5, sight: 7, armor: 'heavy', radius: 0.75, from: 'factory', needs: 'weather', faction: 'keer',

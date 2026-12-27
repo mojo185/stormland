@@ -58,7 +58,7 @@ export const POWER_TEXT: Record<PowerType, { name: string; info: string }> = {
 export const MAP_TEXT: Record<MapId | 'any', { name: string; info: string }> = {
   any: { name: 'Willekeurig', info: 'Elke partij een verrassing' },
   delta: { name: 'Rivierland', info: 'Eén brede rivier, twee bruggen' },
-  lake: { name: 'Glasmeer', info: 'Rijk eiland midden in een meer' },
+  lake: { name: 'Glasmeer', info: 'Eiland met fulguriet midden in een meer' },
   twin: { name: 'Tweestroom', info: 'Rijk land tussen twee rivieren' },
   ridge: { name: 'Hoogland', info: 'Rotsen, smalle passen en vaak vorst' },
   dunes: { name: 'Duinen', info: 'Open zand, vier bruggen, vaak zandstorm' },

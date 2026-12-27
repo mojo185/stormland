@@ -72,8 +72,8 @@ interface MapDef {
   sky?: Sky;
 }
 export const MAPS: Record<MapId, MapDef> = {
-  delta: { half: 2.7, arms: [0], bridges: [-0.42, 0.42], rock: 0.655, tree: 0.645, sand: 0.56, bend: 1, fields: [[0.05, -9.2, 2.4, 450], [-0.72, -7.8, 2.3, 400], [0.72, -7.8, 2.3, 400]] },
-  lake: { half: 2.5, arms: [0], lake: { r: 12, isle: 5.6 }, bridges: [-0.62, 0.62], rock: 0.665, tree: 0.62, sand: 0.57, bend: 0.5, fields: [[0, 0, 3.2, 600], [-0.4, -9, 2.2, 400], [0.4, -9, 2.2, 400]], sky: 'frost' },
+  delta: { half: 2.7, arms: [0], bridges: [-0.28, 0.28], rock: 0.655, tree: 0.645, sand: 0.56, bend: 1, fields: [[0.05, -9.2, 2.4, 450], [-0.72, -7.8, 2.3, 400], [0.72, -7.8, 2.3, 400]] },
+  lake: { half: 2.5, arms: [0], lake: { r: 12, isle: 5.6 }, bridges: [-0.62, 0.62], rock: 0.665, tree: 0.62, sand: 0.57, bend: 0.5, fields: [[0, 0, 2.2, 400], [-0.4, -9, 2.2, 400], [0.4, -9, 2.2, 400]], sky: 'frost' },
   twin: { half: 2, arms: [-9.5, 9.5], bridges: [-0.5, 0, 0.5], rock: 0.66, tree: 0.64, sand: 0.56, bend: 0.35, fields: [[0.25, 0, 3, 600], [0.75, 0, 2.4, 450]], sky: 'fog' },
   ridge: { half: 1.9, arms: [0], bridges: [-0.6, 0, 0.6], rock: 0.5, tree: 0.66, sand: 0.6, bend: 0.8, fields: [[0.3, -8, 2.6, 550], [-0.3, -8, 2.6, 550]], sky: 'frost' },
   dunes: { half: 2.4, arms: [0], bridges: [-0.7, -0.24, 0.24, 0.7], rock: 0.7, tree: 0.73, sand: 0.3, bend: 1, fields: [[0, -9, 2.8, 550], [-0.5, -8, 2.6, 500], [0.5, -8, 2.6, 500]], sky: 'sand' },
