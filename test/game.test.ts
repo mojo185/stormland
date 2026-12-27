@@ -10,12 +10,83 @@ import { MemoryHub } from '../src/net/transport';
 import { Lobby } from '../src/net/lobby';
 import { cleanCmd } from '../src/net/match';
 import type { Match } from '../src/net/match';
+import { ABILITY, LESSONS, active, attackBonus, defenceBonus, hidden, learn, moral, officerKey } from '../src/sim/character';
+import { propose } from '../src/ai/advisor';
 import { play } from './play';
 
 const cfg = (seed: number) => matchCfg(seed, [
   { name: 'A', faction: 'keer', team: 0 }, { name: 'B', faction: 'rider', team: 1 },
 ]);
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+describe('karakter van officieren', () => {
+  /** Partij met een officier en een paar soldaten van beide kanten vlak bij elkaar. */
+  const field = (trait: 'bold' | 'careful' | 'cunning') => {
+    const sim = Sim.create(cfg(12));
+    const o = sim.s.players[0].officers[0];
+    o.trait = trait;
+    const foe = sim.s.units.find((u) => u.owner === 1 && UNITS[u.type].weapon)!;
+    const lead = sim.unit(o.unit)!;
+    return { sim, o, lead, foe };
+  };
+  const cmd = (c: PlayerCmd['c']) => [{ p: 0, c }];
+
+  it('leert van wat hij meemaakt, hoogstens drie lessen', () => {
+    const { sim, o } = field('bold');
+    learn(sim, 0, 0, 'armor', LESSONS.armor - 1);
+    expect(o.lessons).toEqual([]);
+    learn(sim, 0, 0, 'armor', 1);
+    expect(o.lessons).toEqual(['armor']);
+    for (const l of ['crowd', 'siege', 'storm'] as const) learn(sim, 0, 0, l, 9999);
+    expect(o.lessons).toEqual(['armor', 'crowd', 'siege']);
+  });
+
+  it('vaardigheid werkt, en is daarna een tijd niet klaar', () => {
+    for (const trait of ['bold', 'careful', 'cunning'] as const) {
+      const { sim, o, lead, foe } = field(trait);
+      const atk = attackBonus(sim, o, foe);
+      const def = defenceBonus(sim, o, false);
+      sim.step(cmd({ k: 'ability', o: 0 }));
+      expect(sim.events.some((e) => e.e === 'ability')).toBe(true);
+      if (trait === 'bold') expect(attackBonus(sim, o, foe)).toBeGreaterThan(atk + 0.2);
+      if (trait === 'careful') expect(defenceBonus(sim, o, false)).toBeLessThan(def * 0.6);
+      expect(hidden(sim, lead, 5)).toBe(trait === 'cunning');
+      expect(hidden(sim, lead, 1)).toBe(false);
+      sim.step(cmd({ k: 'ability', o: 0 }));
+      expect(sim.events.some((e) => e.e === 'deny' && e.why === 'ability')).toBe(true);
+      for (let i = 0; i < ABILITY[trait].cool; i++) sim.step([]);
+      expect(active(sim, o)).toBe(false);
+      sim.step(cmd({ k: 'ability', o: 0 }));
+      expect(sim.events.some((e) => e.e === 'ability')).toBe(true);
+    }
+  });
+
+  it('moreel blijft binnen de grenzen en een vete telt mee in de schade', () => {
+    const { sim, o, foe } = field('careful');
+    moral(sim, 0, 0, 500);
+    expect(o.morale).toBe(100);
+    moral(sim, 0, 0, -500);
+    expect(o.morale).toBe(0);
+    foe.off = 0;
+    const calm = attackBonus(sim, o, foe);
+    o.grudge = officerKey(1, 0);
+    expect(attackBonus(sim, o, foe)).toBeCloseTo(calm + 0.15);
+  });
+
+  it('stelt alleen iets voor als er een aanleiding is, en verandert zelf niets', () => {
+    const { sim, o } = field('careful');
+    for (let i = 0; i < 6; i++) sim.addUnit(0, 'rifle', sim.s.players[0].sx + i * 0.3, sim.s.players[0].sy).off = 0;
+    sim.s.players[0].alert = -9999;
+    expect(propose(sim, 0, () => false)).toBe(null);
+    sim.s.weather.phase = 1;
+    const was = hash(sim.s);
+    const q = propose(sim, 0, () => false);
+    expect(q).toMatchObject({ o: 0, plan: 'hold', mode: 'hold' });
+    expect(propose(sim, 0, () => true)).toBe(null);
+    expect(hash(sim.s)).toBe(was);
+    expect(o.mode).toBe('free');
+  });
+});
 
 describe('kaart', () => {
   it('is symmetrisch en altijd bereikbaar bij hoog water', () => {

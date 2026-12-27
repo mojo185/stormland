@@ -1,4 +1,5 @@
 import type { BuildingType, Faction, PowerType, ShotKind, Trait, UnitType } from './rules';
+import type { Lesson } from './character';
 import { PROTO } from './rules';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
@@ -93,6 +94,17 @@ export interface Officer {
   /** 0 onderweg/bezig, 1 verzamelen, 2 terugtrekken/herstellen, 3 wachten op storm, 4 ter plaatse */
   st: number;
   since: number;
+  /** 0..100, begint op 50 */
+  morale: number;
+  lessons: Lesson[];
+  prog: Partial<Record<Lesson, number>>;
+  /** eigen vaardigheid: actief tot, en weer klaar vanaf */
+  abUntil: number;
+  abReady: number;
+  /** vete met een vijandelijke officier (eigenaar * 8 + index), of -1 */
+  grudge: number;
+  kills: number;
+  lost: number;
 }
 
 export interface Player {
@@ -182,6 +194,7 @@ export type Cmd =
   | { k: 'rally'; b: number; x: number; y: number }
   | { k: 'assign'; u: number[]; o: number }
   | { k: 'officer'; o: number; m: OfficerMode; x: number; y: number }
+  | { k: 'ability'; o: number }
   | { k: 'recruit'; o: number }
   | { k: 'hire'; trait: Trait }
   | { k: 'power'; p: PowerType; x: number; y: number }
@@ -203,17 +216,20 @@ export type SimEvent =
   | { e: 'placed'; owner: number; b: BuildingType }
   | { e: 'alert'; owner: number; x: number; y: number }
   | { e: 'report'; owner: number; o: number; key: ReportKey }
+  | { e: 'lesson'; owner: number; o: number; l: Lesson }
+  | { e: 'ability'; owner: number; o: number; x: number; y: number }
   | { e: 'phase'; phase: number }
   | { e: 'flood'; secs: number }
   | { e: 'water'; high: boolean }
   | { e: 'power'; owner: number; p: PowerType; x: number; y: number }
-  | { e: 'deny'; owner: number; why: 'credits' | 'place' | 'charge' | 'queue' }
+  | { e: 'deny'; owner: number; why: 'credits' | 'place' | 'charge' | 'queue' | 'ability' }
   | { e: 'out'; owner: number }
   | { e: 'win'; team: number };
 
 export type ReportKey =
   | 'hello' | 'gather' | 'advance' | 'arrived' | 'hold' | 'raid' | 'guard' | 'retreat'
-  | 'ready' | 'storm' | 'contact' | 'level' | 'down' | 'back' | 'victory' | 'troops';
+  | 'ready' | 'storm' | 'contact' | 'level' | 'down' | 'back' | 'victory' | 'troops'
+  | 'eager' | 'shaken' | 'grudge' | 'revenge';
 
 // --- Momentopname: volledige toestand als tekst, voor hersynchroniseren (en later bewaren) ---
 
@@ -249,7 +265,10 @@ export function hash(s: State): number {
   add(s.nextId);
   add(s.weather.x);
   add(s.weather.y);
-  for (const p of s.players) add(p.credits);
+  for (const p of s.players) {
+    add(p.credits);
+    for (const o of p.officers) add(o.morale);
+  }
   for (const u of s.units) {
     add(u.id);
     add(u.x);

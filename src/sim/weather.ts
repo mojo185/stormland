@@ -6,6 +6,7 @@ import { T, rand } from './mapgen';
 import type { Weather } from './state';
 import type { Sim } from './sim';
 import { sq } from './sim';
+import { learn } from './character';
 
 export function initWeather(w: number, h: number): Weather {
   return {
@@ -158,6 +159,7 @@ function strike(sim: Sim, x: number, y: number, by: number) {
   if (natural) {
     sim.near(x, y, 1.5, (u) => {
       if (s.players[u.owner].faction === 'rider') return;
+      if (u.off >= 0) learn(sim, u.owner, u.off, 'storm', 8);
       sim.hurt(u, u.shield > s.tick ? 15 : 45, -1, 0, -1);
     });
     for (const b of s.buildings) if (b.hp > 0 && sim.distB(b, x, y) < 0.3) sim.hurt(b, s.players[b.owner].faction === 'rider' ? 25 : 60, -1, 0, -1);

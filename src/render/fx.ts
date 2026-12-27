@@ -145,6 +145,8 @@ export class Fx {
         this.shake = Math.max(this.shake, 0.15 * e.big);
       } else if (e.big > 0) this.boom(e.x, e.y, 1);
       else this.spawn(e.x, 0.6, e.y, 24, { color: '#a49c8c', spread: 2, up: 1.4, size: 0.8, grow: 0.8, max: 1, a: 0.5 });
+    } else if (e.e === 'ability') {
+      if (seen(e.x, e.y)) this.mark(e.x, e.y, '#f0c75a', 5, 0.9);
     } else if (e.e === 'strike') {
       if (seen(e.x, e.y)) this.bolt(e.x, e.y, e.by >= 0);
       else U.flash.value.w = Math.max(U.flash.value.w, 0.25);

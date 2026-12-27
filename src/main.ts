@@ -9,10 +9,10 @@ import { cleanCode, makeCode, openRoom } from './net/p2p';
 import { matchCfg } from './sim/state';
 import type { Difficulty } from './sim/state';
 import type { Faction } from './sim/rules';
-import { GameUi } from './ui/game';
+import { GameUi, face } from './ui/game';
 import { Audio } from './ui/audio';
 import { el, h } from './ui/dom';
-import { FACTIONS, LEVEL_TEXT, TEAM_COLORS } from './theme';
+import { FACTIONS, LESSON_TEXT, LEVEL_TEXT, TEAM_COLORS, officerName } from './theme';
 
 const ui = document.getElementById('ui')!;
 const audio = new Audio();
@@ -166,10 +166,11 @@ function help() {
     p('Fulguriet is je geld', 'Bliksem smelt zand tot fulguriet. Waar de storm langskomt ontstaan nieuwe velden, dus je oogsters volgen het weer.'),
     p('De rivier ademt mee', 'In de droogte steek je overal over. In de storm staat het water hoog en zijn er alleen twee bruggen. Wie dan in de bedding staat, verdrinkt.'),
     p('Je officieren vechten zelf', 'Tik op een officier links in beeld en geef een opdracht: val aan, houd stand, plunder of bewaak. Ze winnen ervaring en maken hun troepen sterker.'),
+    p('Elke officier heeft karakter', 'De knop naast het portret is hun eigen vaardigheid: stormloop, ingraven of rookgordijn. Ze leren van wat ze meemaken, onthouden wie hen versloeg en stellen soms zelf een plan voor. Tik dan op Doe maar of Nee.'),
     p('Stuur het weer', 'Met een weertoren trek je de storm naar je vijand, roep je bliksem op of keer je het water.'),
     touch
       ? p('Bediening', 'Tik op een eenheid om te kiezen en daarna op de plek waar ze heen moet. Dubbeltik kiest alle eenheden van dat type. Schuif met één vinger, zoom met twee. Lang drukken laat je selectie los.')
-      : p('Bediening', 'Sleep om te kiezen, rechtsklik voor een opdracht. A: aanvallen, S: stop, Q: hele leger, H: basis, 1 tot 3: officieren, Ctrl+4 tot 9: groep maken, spatie: laatste alarm. Pijltjes of de schermrand om te schuiven.'),
+      : p('Bediening', 'Sleep om te kiezen, rechtsklik voor een opdracht. A: aanvallen, S: stop, Q: hele leger, H: basis, 1 tot 3: officieren, E: vaardigheid van de gekozen officier, Ctrl+4 tot 9: groep maken, spatie: laatste alarm. Pijltjes of de schermrand om te schuiven.'),
   ));
 }
 
@@ -386,9 +387,14 @@ function end(won: boolean) {
   });
   table.append(body);
   const local = !match.online;
+  const crew = h('div', 'crew', ...s.players[match.me].officers.map((o) => h('div', '',
+    el('span', 'face', face(o.trait, o.name)),
+    h('p', '', el('b', '', officerName(o)),
+      el('span', '', `niveau ${o.lvl}, ${o.kills} verslagen, ${o.lost} verloren`),
+      el('span', '', o.lessons.length ? `Geleerd: ${o.lessons.map((l) => LESSON_TEXT[l].name).join(', ')}` : 'Nog geen lessen geleerd')))));
   show(sheet(won ? 'Gewonnen' : 'Verloren', null,
     el('p', '', `${won ? 'Het stormland is van jou' : 'De vijand houdt het stormland'} na ${Math.floor(t / 60)} minuten en ${t % 60} seconden.`),
-    table,
+    table, crew,
     h('div', 'stack', ...(local ? [button('Nog een keer', skirmish, 'big go')] : []), button('Naar het hoofdmenu', menu, local ? 'big' : 'big go')),
   ));
 }

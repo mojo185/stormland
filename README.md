@@ -3,7 +3,7 @@
 Een strategiespel in de geest van Command & Conquer, Warcraft en Age of Empires, waarin het weer het slagveld verandert en je officieren zelf vechten.
 
 - **Weer:** droogte legt de rivier droog, storm zet haar vol. Bliksem smelt zand tot fulguriet, de grondstof. Met een weertoren stuur je de storm.
-- **Officieren:** geef één opdracht (val aan, houd stand, plunder, bewaak) en ze voeren die zelf uit, elk met een eigen karakter.
+- **Officieren:** geef één opdracht (val aan, houd stand, plunder, bewaak) en ze voeren die zelf uit, elk met een eigen karakter en vaardigheid. Ze leren van wat ze meemaken, hebben moreel en vetes, en stellen zelf plannen voor.
 - **Spelen:** tegen de computer (drie niveaus) of online met maximaal vier spelers, tegen elkaar of samen.
 
 ## Ontwikkelen

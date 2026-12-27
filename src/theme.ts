@@ -2,6 +2,8 @@
 // (modern, fantasy, sciencefiction) of taal is een ander bestand met dezelfde vorm.
 
 import type { BuildingType, Faction, PowerType, Trait, UnitType } from './sim/rules';
+import type { Lesson } from './sim/character';
+import type { Plan } from './ai/advisor';
 import type { Difficulty, OfficerMode, ReportKey } from './sim/state';
 
 export const FACTIONS: Record<Faction, { name: string; line: string; traits: string[] }> = {
@@ -81,18 +83,21 @@ export const REPORTS: Record<Trait, Lines> = {
     arrived: 'We zijn er. Kom maar op.', hold: 'Hier komt niemand langs.', raid: 'Hun oogsters zijn van mij.', guard: 'Ik pas op de basis. Saai, maar goed.',
     retreat: 'Dit is te veel, zelfs voor mij. Terug!', ready: 'Opgelapt en klaar voor meer.', storm: 'Beetje regen, meer niet.', contact: 'Ze durven! Erop af!',
     level: 'We worden hier steeds beter in.', down: 'Wagen kwijt! Ik kom terug.', back: 'Nieuwe wagen, zelfde humeur.', victory: 'Zo doe je dat.', troops: 'Geef me eerst troepen, dan ga ik.',
+    eager: 'Ze zijn niet te stoppen! Laat ons los!', shaken: 'Dit breekt ze. Mij niet, maar hen wel.', grudge: 'Nieuwe wagen. En ik weet wie de vorige nam.', revenge: 'Dat was voor mijn oude wagen!',
   },
   careful: {
     hello: 'Ik waak over je mensen. Waar begin ik?', gather: 'Eerst verzamelen. We gaan samen of niet.', advance: 'De groep is compleet, we rukken op.',
     arrived: 'Positie bereikt, linie staat.', hold: 'We graven ons in.', raid: 'Goed, snel erin en weer eruit.', guard: 'De basis is in goede handen.',
     retreat: 'Ik offer ze niet op. We trekken terug.', ready: 'Iedereen is hersteld. We gaan weer.', storm: 'We wachten tot de storm voorbij is.', contact: 'Aanval op de basis, we komen eraan.',
     level: 'Ervaring betaalt zich uit.', down: 'Wagen uitgeschakeld, ik leef nog.', back: 'Ik ben terug. Verslag graag.', victory: 'Goed werk, allemaal.', troops: 'Zonder troepen begin ik hier niet aan.',
+    eager: 'De troepen geloven erin. Mooi moment om door te pakken.', shaken: 'We verliezen te veel mensen. Ik word voorzichtig.', grudge: 'Ik ben terug, en ik onthoud wie dit deed.', revenge: 'Rekening vereffend. Verder nu.',
   },
   cunning: {
     hello: 'Niemand zag me binnenkomen. Mooi.', gather: 'Kom dichterbij, en stil.', advance: 'We gaan. Ze weten van niets.',
     arrived: 'We zitten precies waar ik wil.', hold: 'Een hinderlaag dus. Heerlijk.', raid: 'Tijd om hun glas te stelen.', guard: 'Ik hou de achterdeur in het oog.',
     retreat: 'Tijd om te verdwijnen.', ready: 'Weer fris. Waar waren we?', storm: 'In dit weer ziet niemand ons.', contact: 'Bezoek bij de basis. Ik regel het.',
     level: 'Nieuwe trucjes geleerd.', down: 'Ze hebben mijn wagen. Niet mij.', back: 'Gemist?', victory: 'Ze hebben het nooit zien aankomen.', troops: 'Alleen? Zo sluw ben ik ook weer niet.',
+    eager: 'Alles lukt vandaag. Verdacht, maar fijn.', shaken: 'Dit loopt niet zoals ik had bedacht.', grudge: 'Terug. Ik heb een naam op mijn lijstje.', revenge: 'Ook jij keek de verkeerde kant op.',
   },
 };
 
@@ -119,4 +124,30 @@ export const LOOK = {
     { sun: '#a9bccd', power: 1.6, sky: '#7189a0', ground: '#3f4a4c', amb: 1.2, back: '#141d24' },
     { sun: '#d9e2dc', power: 2.4, sky: '#9fc0c4', ground: '#5c6650', amb: 1.15, back: '#1f2d32' },
   ],
+};
+
+/** Vaardigheid per karakter. */
+export const ABILITY_TEXT: Record<Trait, { name: string; info: string; line: string }> = {
+  bold: { name: 'Stormloop', info: '8 s veel sneller en harder', line: 'Volle kracht vooruit!' },
+  careful: { name: 'Ingraven', info: '12 s bijna half zoveel schade', line: 'Dekking zoeken, nu!' },
+  cunning: { name: 'Rookgordijn', info: '9 s niet te raken van afstand', line: 'Rook! Ze zien ons niet meer.' },
+};
+
+/** Lessen die officieren in het veld leren. */
+export const LESSON_TEXT: Record<Lesson, { name: string; info: string; line: Record<Trait, string> }> = {
+  storm: { name: 'Stormvast', info: 'Weinig last van bliksem, geen vertraging in de storm', line: { bold: 'Bliksem? Daar ben ik nu wel aan gewend.', careful: 'We weten nu hoe je een storm overleeft.', cunning: 'Ik begin dit weer te waarderen.' } },
+  river: { name: 'Waterwijs', info: 'Overleeft de vloed veel langer', line: { bold: 'Nat geworden. Leeft nog.', careful: 'Nooit meer zonder reddingslijnen.', cunning: 'We kunnen nu zwemmen. Handig.' } },
+  armor: { name: 'Tankjager', info: '15% meer schade tegen voertuigen', line: { bold: 'Tanks gaan ook gewoon stuk.', careful: 'We kennen hun zwakke plekken nu.', cunning: 'Altijd van achteren. Werkt elke keer.' } },
+  crowd: { name: 'Liniebreker', info: '15% meer schade tegen infanterie', line: { bold: 'Laat ze maar met velen komen.', careful: 'We weten hoe hun linies werken.', cunning: 'Een menigte is maar een groot doelwit.' } },
+  siege: { name: 'Sloper', info: '20% meer schade tegen gebouwen', line: { bold: 'Muren? Welke muren?', careful: 'We weten waar we moeten mikken.', cunning: 'Elk gebouw heeft een achterdeur.' } },
+  wall: { name: 'Rotsvast', info: '14% minder schade bij standhouden en bewaken', line: { bold: 'Ze komen er niet langs. Nooit meer.', careful: 'Deze linie kennen we van buiten.', cunning: 'Verdedigen kan ik blijkbaar ook.' } },
+  ghost: { name: 'Overlever', info: 'Trekt 20% sneller terug', line: { bold: 'Goed, soms is terug ook een richting.', careful: 'Op tijd weg is ook een overwinning.', cunning: 'Niemand verdwijnt zo mooi als wij.' } },
+  thief: { name: 'Glasdief', info: '15% sneller bij het plunderen', line: { bold: 'Hun oogsters rijden te langzaam.', careful: 'Hun voorraad raakt op. Goed plan.', cunning: 'Hun glas is nu ons glas.' } },
+};
+
+export const PLAN_TEXT: Record<Plan, Record<Trait, string>> = {
+  raid: { bold: 'Hun oogster staat voor het grijpen. Zal ik?', careful: 'Hun oogster is onbewaakt. Een korte uitval kan.', cunning: 'Ik zie een oogster zonder oppas. Zal ik?' },
+  attack: { bold: 'We zijn sterk genoeg. Laat me aanvallen!', careful: 'We hebben nu het overwicht. Ik kan oprukken.', cunning: 'Ik weet een zwakke plek in hun basis. Zal ik?' },
+  guard: { bold: 'Ze zitten bij de basis! Mag ik erop af?', careful: 'De basis ligt open. Ik wil terug om te bewaken.', cunning: 'Ze sluipen rond onze basis. Zal ik ze verrassen?' },
+  hold: { bold: 'Geef me de brug, dan komt er niemand over.', careful: 'Het water stijgt. Ik wil de brug bezetten.', cunning: 'Straks moeten ze over de brug. Hinderlaag?' },
 };

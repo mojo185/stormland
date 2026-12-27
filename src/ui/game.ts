@@ -1,14 +1,17 @@
 // Eén lopende partij op het scherm: bediening, paneel, meldingen.
-import { BUILDINGS, MAX_OFFICERS, OFFICER_COST, PHASES, POWERS, TPS, UNITS } from '../sim/rules';
+import { BUILDINGS, LEVEL_XP, MAX_LEVEL, MAX_OFFICERS, OFFICER_COST, PHASES, POWERS, TPS, UNITS } from '../sim/rules';
 import type { BuildingType, PowerType, Trait, UnitType } from '../sim/rules';
 import type { Building, Cmd, OfficerMode, SimEvent, Unit } from '../sim/state';
+import { ABILITY, active, officerKey } from '../sim/character';
+import { propose } from '../ai/advisor';
+import type { Proposal } from '../ai/advisor';
 import type { Match } from '../net/match';
 import type { View } from '../render/view';
 import { playerColor } from '../render/view';
 import { T } from '../sim/mapgen';
 import * as THREE from 'three';
 import {
-  BUILDING_TEXT, MODE_TEXT, PHASE_TEXT, POWER_TEXT, REPORTS, STATE_TEXT, TRAIT_TEXT, UNIT_TEXT, officerName,
+  ABILITY_TEXT, BUILDING_TEXT, LESSON_TEXT, MODE_TEXT, PHASE_TEXT, PLAN_TEXT, POWER_TEXT, REPORTS, STATE_TEXT, TRAIT_TEXT, UNIT_TEXT, officerName,
 } from '../theme';
 import type { Audio } from './audio';
 import { ICON, el, h } from './dom';
@@ -52,6 +55,10 @@ export class GameUi {
   private r: Record<string, HTMLElement> = {};
   private cards = new Map<string, HTMLElement>();
   private offs: HTMLElement[] = [];
+  /** Voorstel van een officier dat op antwoord wacht. */
+  private plan: (Proposal & { until: number }) | null = null;
+  private planAt = 40 * TPS;
+  private quiet = new Map<string, number>();
   private uiAt = 0;
   private mapAt = 0;
   private goal = 0;
@@ -215,8 +222,10 @@ export class GameUi {
     box.replaceChildren();
     this.offs = this.me.officers.map((o, i) => {
       const c = el('div', 'off');
+      c.style.setProperty('--i', String(i));
       const name = officerName(o);
-      const main = h('button', 'offmain', el('span', 'face', face(o.trait, o.name)), h('span', 'offtext', el('b', '', name.split(' ').slice(1).join(' ')), el('span', 'st'), el('span', 'bar', '<i></i>')), el('span', 'lvl'));
+      const main = h('button', 'offmain', el('span', 'face', face(o.trait, o.name)), h('span', 'offtext', el('b', '', name.split(' ').slice(1).join(' ')), el('span', 'st'), el('span', 'bar', '<i></i>')));
+      main.firstElementChild!.append(el('span', 'lvl'));
       main.title = `${name}, ${TRAIT_TEXT[o.trait].name.toLowerCase()}: ${TRAIT_TEXT[o.trait].info}`;
       main.onclick = () => {
         this.audio.play('click');
@@ -245,8 +254,26 @@ export class GameUi {
         this.audio.play('click');
         this.issue({ k: 'recruit', o: this.me.recruit === i ? -1 : i });
       };
-      menu.append(rec, h('p', 'trait', `${TRAIT_TEXT[o.trait].name}: ${TRAIT_TEXT[o.trait].info.toLowerCase()}`));
-      c.append(main, menu);
+      menu.append(
+        h('div', 'mind', el('p', 'trait', `<b>${TRAIT_TEXT[o.trait].name}</b> ${TRAIT_TEXT[o.trait].info}`),
+          h('div', 'gauge', el('span', '', 'Moreel'), el('span', 'bar mood', '<i></i>'), el('span', 'moodtext')),
+          h('div', 'gauge', el('span', '', 'Ervaring'), el('span', 'bar xp', '<i></i>'), el('span', 'xptext')),
+          el('div', 'lessons')),
+        rec);
+      const ab = h('button', 'ability', ICON[o.trait]);
+      ab.title = `${ABILITY_TEXT[o.trait].name}: ${ABILITY_TEXT[o.trait].info}${isTouch() ? '' : ' (E bij geselecteerde officier)'}`;
+      ab.setAttribute('aria-label', ab.title);
+      ab.onclick = () => {
+        // Nog niet klaar? Dan leggen we uit wat de knop doet.
+        const now = this.me.officers[i];
+        if (now.unit && now.abReady <= this.s.tick) this.issue({ k: 'ability', o: i });
+        else this.toast(`${ABILITY_TEXT[o.trait].name}: ${ABILITY_TEXT[o.trait].info}. ${now.unit ? `Klaar over ${Math.ceil((now.abReady - this.s.tick) / TPS)} s` : 'Officier is er niet'}`);
+      };
+      const yes = el('button', 'yes', 'Doe maar');
+      const no = el('button', 'no', 'Nee');
+      yes.onclick = () => this.answer(true);
+      no.onclick = () => this.answer(false);
+      c.append(h('div', 'offrow', main, ab), h('div', 'plan', el('p'), h('div', '', yes, no)), menu);
       box.append(c);
       return c;
     });
@@ -389,6 +416,10 @@ export class GameUi {
     else if (k === ' ' && this.lastAlert) {
       e.preventDefault();
       this.jump(this.lastAlert.x, this.lastAlert.y);
+    } else if (k === 'e' && !e.ctrlKey) {
+      this.me.officers.forEach((of, i) => {
+        if (this.sel.has(of.unit) && of.abReady <= this.s.tick) this.issue({ k: 'ability', o: i });
+      });
     } else if (/^[1-3]$/.test(k) && this.me.officers[+k - 1]) {
       this.selectOfficer(+k - 1);
       this.openOfficer = +k - 1;
@@ -560,6 +591,32 @@ export class GameUi {
   private officerOrder(o: number, m: OfficerMode, x: number, y: number) {
     this.issue({ k: 'officer', o, m, x, y });
     if (m === 'attack' || m === 'hold' || m === 'raid') this.ping(x, y, m === 'attack' ? '#ff6a4d' : '#8ff5de', 1.6);
+  }
+  /** Antwoord op het voorstel van een officier. */
+  private answer(ok: boolean) {
+    const q = this.plan;
+    if (!q) return;
+    this.plan = null;
+    this.planAt = this.s.tick + 45 * TPS;
+    this.quiet.set(`${q.o}${q.plan}`, this.s.tick + (ok ? 60 : 120) * TPS);
+    this.audio.play('click');
+    if (ok) this.officerOrder(q.o, q.mode, q.x, q.y);
+    this.refresh();
+  }
+  private think() {
+    const t = this.s.tick;
+    if (this.plan && (t > this.plan.until || !this.me.officers[this.plan.o]?.unit)) {
+      this.quiet.set(`${this.plan.o}${this.plan.plan}`, t + 90 * TPS);
+      this.plan = null;
+      this.planAt = t + 30 * TPS;
+    }
+    if (this.plan || t < this.planAt || this.ended) return;
+    this.planAt = t + 2 * TPS;
+    const q = propose(this.sim, this.match.me, (o, p) => (this.quiet.get(`${o}${p}`) ?? 0) > t);
+    if (!q) return;
+    this.plan = { ...q, until: t + 14 * TPS };
+    this.audio.play('radio');
+    this.ping(q.x, q.y, '#f0c75a', 1.6);
   }
   private movePlace(px: number, py: number) {
     if (this.mode.m !== 'place') return;
@@ -735,6 +792,20 @@ export class GameUi {
         case 'report':
           if (e.owner === me) this.say(e.o, e.key);
           break;
+        case 'lesson':
+          if (e.owner === me) {
+            const of = this.me.officers[e.o];
+            this.audio.play('done');
+            this.speak(e.o, `${officerName(of)} leert: ${LESSON_TEXT[e.l].name}`, LESSON_TEXT[e.l].line[of.trait], 6500);
+          }
+          break;
+        case 'ability':
+          if (e.owner === me) {
+            const of = this.me.officers[e.o];
+            this.audio.play('radio');
+            this.speak(e.o, ABILITY_TEXT[of.trait].name, ABILITY_TEXT[of.trait].line, 2600);
+          }
+          break;
         case 'phase':
           if (e.phase === 2) this.toast('De storm barst los. Bekijk hem', () => this.jump(this.s.weather.x, this.s.weather.y), 'sky go');
           else if (e.phase === 0) this.toast('Droogte: de rivier valt droog', undefined, 'sky');
@@ -753,7 +824,7 @@ export class GameUi {
         case 'deny':
           if (e.owner === me) {
             this.audio.play('deny');
-            this.toast({ credits: 'Te weinig fulguriet', place: 'Hier past het niet', charge: 'Weertoren is nog niet vol genoeg', queue: 'De wachtrij is vol' }[e.why]);
+            this.toast({ credits: 'Te weinig fulguriet', place: 'Hier past het niet', charge: 'Weertoren is nog niet vol genoeg', queue: 'De wachtrij is vol', ability: 'Vaardigheid is nog niet klaar' }[e.why]);
           }
           break;
         case 'out':
@@ -798,12 +869,16 @@ export class GameUi {
     const of = this.me.officers[o];
     if (!of) return;
     this.audio.play('radio');
-    const n = h('button', 'note report', el('span', 'face', face(of.trait, of.name)), h('span', '', el('b', '', officerName(of)), el('span', '', REPORTS[of.trait][key])));
+    this.speak(o, officerName(of), REPORTS[of.trait][key], 5200);
+  }
+  private speak(o: number, title: string, text: string, ms: number) {
+    const of = this.me.officers[o];
+    const n = h('button', 'note report', el('span', 'face', face(of.trait, of.name)), h('span', '', el('b', '', title), el('span', '', text)));
     n.onclick = () => {
       const u = this.sim.unit(of.unit);
       if (u) this.jump(u.x, u.y);
     };
-    this.feedItem(n, 5200);
+    this.feedItem(n, ms);
   }
 
   // --- elke beeldverversing ---
@@ -908,6 +983,7 @@ export class GameUi {
 
     // Officieren
     if (this.offs.length !== p.officers.length) this.layoutOfficers();
+    this.think();
     p.officers.forEach((o, i) => {
       const c = this.offs[i];
       const lead = this.sim.unit(o.unit);
@@ -926,6 +1002,31 @@ export class GameUi {
       set(c.querySelector('.st'), `${st} · ${n.length}`);
       set(c.querySelector('.lvl'), String(o.lvl));
       (c.querySelector('.bar i') as HTMLElement).style.width = `${max ? (hp / max) * 100 : 0}%`;
+      const wait = Math.max(0, o.abReady - s.tick);
+      const ab = c.querySelector('.ability') as HTMLElement;
+      const on = active(this.sim, o);
+      ab.style.setProperty('--p', String(on ? (o.abUntil - s.tick) / ABILITY[o.trait].ticks : 1 - wait / ABILITY[o.trait].cool));
+      ab.classList.toggle('ready', !!o.unit && !wait);
+      ab.classList.toggle('active', on);
+      const asks = this.plan?.o === i && this.openOfficer < 0;
+      c.classList.toggle('asks', asks);
+      if (asks) set(c.querySelector('.plan p'), PLAN_TEXT[this.plan!.plan][o.trait]);
+      (c.querySelector('.mood i') as HTMLElement).style.width = `${o.morale}%`;
+      c.dataset.mood = o.morale >= 65 ? 'high' : o.morale <= 35 ? 'low' : '';
+      set(c.querySelector('.moodtext'), o.morale >= 75 ? 'strijdlustig' : o.morale >= 60 ? 'goed' : o.morale > 40 ? 'rustig' : o.morale > 25 ? 'onzeker' : 'geschokt');
+      const from = LEVEL_XP[o.lvl];
+      const top = o.lvl >= MAX_LEVEL;
+      (c.querySelector('.xp i') as HTMLElement).style.width = `${top ? 100 : Math.min(100, ((o.xp - from) / (LEVEL_XP[o.lvl + 1] - from)) * 100)}%`;
+      set(c.querySelector('.xptext'), `niveau ${o.lvl}`);
+      const foe = o.grudge >= 0 ? s.players[Math.floor(o.grudge / 8)]?.officers[o.grudge % 8] : undefined;
+      const known = o.lessons.map((l) => `<p><b>${LESSON_TEXT[l].name}</b> ${LESSON_TEXT[l].info}</p>`).join('')
+        || '<p>Nog niets geleerd. Lessen komen vanzelf, door wat deze officier meemaakt.</p>';
+      const mind = known + (foe ? `<p class="feud"><b>Vete met ${officerName(foe)}</b> 15% meer schade tegen diens troepen</p>` : '');
+      const box = c.querySelector('.lessons') as HTMLElement;
+      if (box.dataset.v !== mind) {
+        box.dataset.v = mind;
+        box.innerHTML = mind;
+      }
       c.classList.toggle('open', this.openOfficer === i);
       c.classList.toggle('down', !o.unit);
       c.querySelector('.rec')!.classList.toggle('on', p.recruit === i);
@@ -1096,9 +1197,10 @@ export class GameUi {
         g.textAlign = 'center';
         g.lineWidth = 3;
         g.strokeStyle = 'rgba(8,14,17,.8)';
-        const t = `${officerName(o).split(' ')[1]} ${o.lvl}`;
+        const feud = !own && this.me.officers.some((q) => q.grudge === officerKey(u.owner, u.off));
+        const t = `${officerName(o).split(' ')[1]} ${o.lvl}${feud ? ' (vete)' : ''}`;
         g.strokeText(t, q.x, q.y - 6);
-        g.fillStyle = own ? '#ffe7a8' : '#ffb9a8';
+        g.fillStyle = own ? '#ffe7a8' : feud ? '#ff6a4d' : '#ffb9a8';
         g.fillText(t, q.x, q.y - 6);
       }
     }

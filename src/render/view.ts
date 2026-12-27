@@ -232,6 +232,14 @@ export class View {
       this.put(this.batch(`${u.type}/${f}`, () => unitModel(u.type, f)), mat4.clone(), yaw, d, 0, this.colors[u.owner]);
       if (u.hp < u.max * 0.45 && UNITS[u.type].armor !== 'inf' && Math.random() < dt * 5) fx.spawn(p.x, p.y + 0.6, p.z, 1, { color: '#2e2c2b', spread: 0.2, up: 0.9, size: 0.3, grow: 0.7, max: 1.1, a: 0.5 });
       if (u.type === 'harv' && u.hst === 1 && Math.random() < dt * 9) fx.spawn(p.x + Math.cos(yaw) * 0.7, p.y + 0.25, p.z - Math.sin(yaw) * 0.7, 1, { color: LOOK.crystal, spread: 0.8, up: 1.4, size: 0.12, max: 0.5, grav: 4 });
+      const of = u.off >= 0 ? s.players[u.owner].officers[u.off] : undefined;
+      if (of && of.abUntil > s.tick) {
+        if (of.trait === 'bold') {
+          if (Math.random() < dt * 16) fx.spawn(p.x - Math.cos(yaw) * 0.4, p.y + 0.25, p.z + Math.sin(yaw) * 0.4, 1, { color: '#ff8a2b', spread: 0.5, up: 0.5, size: 0.34, max: 0.35 });
+        } else if (of.trait === 'careful') {
+          if (Math.random() < dt * 9) fx.spawn(p.x, p.y + 0.12, p.z, 1, { color: '#8fd0ff', spread: 1.1, up: 0.5, size: 0.2, max: 0.5 });
+        } else if (Math.random() < dt * 6) fx.spawn(p.x, p.y + 0.3, p.z, 1, { color: '#c9d3d3', spread: 1, up: 0.35, size: 0.9, grow: 0.7, max: 1.6, a: 0.42 });
+      }
       if (this.selected.has(u.id)) ring(p.x, p.y + 0.06, p.z, UNITS[u.type].radius + 0.25);
     }
 

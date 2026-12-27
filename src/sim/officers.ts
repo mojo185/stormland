@@ -6,6 +6,7 @@ import type { Trait } from './rules';
 import type { Building, Officer, OfficerMode, Unit } from './state';
 import type { Sim } from './sim';
 import { sq } from './sim';
+import { ABILITY_LEVEL, hidden, learn, moral, useAbility } from './character';
 
 const STYLE: Record<Trait, { retreat: number; leash: number; odds: number }> = {
   bold: { retreat: 0.2, leash: 13, odds: 0.45 },
@@ -45,10 +46,12 @@ export function officersStep(sim: Sim) {
       if (!of.unit) {
         if (s.tick >= of.respawn && sim.spawnOfficer(pi, oi)) {
           if (of.st === RETREAT) of.st = BUSY;
-          sim.report(pi, oi, 'back');
+          sim.report(pi, oi, of.grudge >= 0 ? 'grudge' : 'back');
         }
         return;
       }
+      // Moreel zakt of stijgt langzaam terug naar het midden.
+      of.morale += (50 - of.morale) * 0.004;
       if (of.mode !== 'free') think(sim, pi, oi, of);
     });
   });
@@ -60,6 +63,7 @@ function strength(sim: Sim, team: number, x: number, y: number, r: number): { fo
   let harv = 0;
   sim.near(x, y, r, (u) => {
     if (sim.team(u.owner) === team || !sim.sees(team, u.x, u.y)) return;
+    if (hidden(sim, u, 9)) return;
     if (UNITS[u.type].weapon) foe += UNITS[u.type].cost * (u.hp / u.max);
     else if (u.type === 'harv') harv++;
   });
@@ -104,18 +108,31 @@ function think(sim: Sim, pi: number, oi: number, of: Officer) {
 
   const threat = strength(sim, p.team, cx, cy, 9);
 
+  if (sim.inStorm(cx, cy)) learn(sim, pi, oi, 'storm', 1);
+  if (of.lvl >= ABILITY_LEVEL && s.tick >= of.abReady && threat.foe > 0 && men.length > 3) {
+    // Elk karakter kiest een eigen moment.
+    const close = strength(sim, p.team, cx, cy, 7).foe;
+    const go =
+      of.trait === 'bold' ? of.st !== RETREAT && close > worth * 0.12
+      : of.trait === 'careful' ? close > worth * 0.2 && ratio < 0.97
+      : of.st === RETREAT || (threat.foe > worth * 0.25 && ratio < 0.92);
+    if (go) useAbility(sim, pi, oi);
+  }
+
   // Terugtrekken en herstellen
   if (of.st === RETREAT) {
     go(p.sx, p.sy, false, 3);
     const home = sq(cx - p.sx, cy - p.sy) < 100;
     if ((home && ratio > 0.85) || (home && s.tick - of.since > 60 * TPS)) {
       set(of.mode === 'attack' ? GATHER : BUSY);
+      learn(sim, pi, oi, 'ghost', 1);
+      moral(sim, pi, oi, 48 - Math.min(48, of.morale));
       sim.report(pi, oi, 'ready');
     }
     return;
   }
   const atHome = sq(cx - p.sx, cy - p.sy) < 196;
-  if (!atHome && threat.foe > 0 && ratio < style.retreat && worth * (1 / style.odds) < threat.foe * 1.6) {
+  if (!atHome && threat.foe > 0 && ratio < style.retreat + (50 - of.morale) / 300 && worth * (1 / style.odds) < threat.foe * 1.6) {
     set(RETREAT);
     sim.report(pi, oi, 'retreat');
     go(p.sx, p.sy, false, 0);
@@ -288,7 +305,7 @@ function nearestFoe(sim: Sim, team: number, x: number, y: number, r: number): Un
   let best: Unit | undefined;
   let bd = 1e9;
   sim.near(x, y, r, (u, d) => {
-    if (sim.team(u.owner) !== team && d < bd && sim.sees(team, u.x, u.y)) {
+    if (sim.team(u.owner) !== team && d < bd && sim.sees(team, u.x, u.y) && !hidden(sim, u, 9)) {
       bd = d;
       best = u;
     }

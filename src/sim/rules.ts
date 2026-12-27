@@ -2,7 +2,7 @@
 // die staan in src/theme.ts, zodat het thema los van de regels kan veranderen.
 
 /** Verhoog dit bij elke wijziging die de simulatie anders laat verlopen. */
-export const PROTO = 2;
+export const PROTO = 3;
 export const TPS = 10;
 
 export type Faction = 'keer' | 'rider';
@@ -117,7 +117,7 @@ export const MAX_OFFICERS = 3;
 export const OFFICER_COST = [0, 500, 1000];
 export const OFFICER_RESPAWN = 45 * TPS;
 export const MAX_LEVEL = 5;
-export const LEVEL_XP = [0, 0, 1000, 2600, 5000, 8500];
+export const LEVEL_XP = [0, 0, 700, 2300, 5000, 8500];
 
 export const POWERS: Record<PowerType, { cost: number }> = {
   steer: { cost: 35 },

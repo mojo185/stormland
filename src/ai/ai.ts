@@ -26,6 +26,7 @@ export class Ai {
   think(sim: Sim): Cmd[] {
     const s = sim.s;
     const me = s.players[this.p];
+    const late = s.tick > 12 * 60 * TPS && this.level !== 'easy';
     const L = LEVEL[this.level];
     if (me.dead || s.winner >= 0 || (s.tick + this.p * 3) % L.every) return [];
     const out: Cmd[] = [];
@@ -81,12 +82,15 @@ export class Ai {
     const guards = army.filter((u) => u.off === guard).length;
     const raiders = army.filter((u) => u.off === raid).length;
     let slot = main;
-    if (guard > 0 && guards < 4 && army.length > 9) slot = guard;
+    if (guard > 0 && guards < (late ? 9 : 4) && army.length > 9) slot = guard;
     else if (raid > 0 && raiders < 5 && army.length > 18) slot = raid;
     if (me.recruit !== slot) out.push({ k: 'recruit', o: slot });
     const loose = army.filter((u) => u.off < 0 && u.type !== 'officer').map((u) => u.id);
     if (loose.length) out.push({ k: 'assign', u: loose, o: slot });
-    if (guard > 0 && me.officers[guard].mode !== 'guard') out.push({ k: 'officer', o: guard, m: 'guard', x: me.sx, y: me.sy });
+    // Duurt het lang, dan gaat ook de wacht mee in de aanval.
+    const joint = late && me.officers[main].mode === 'attack' && me.officers[main].st !== 2;
+    if (guard > 0 && joint && me.officers[guard].mode !== 'attack') out.push({ k: 'officer', o: guard, m: 'attack', x: me.officers[main].x, y: me.officers[main].y });
+    else if (guard > 0 && !joint && me.officers[guard].mode !== 'guard') out.push({ k: 'officer', o: guard, m: 'guard', x: me.sx, y: me.sy });
     if (raid > 0 && me.officers[raid].mode !== 'raid' && raiders >= 4) out.push({ k: 'officer', o: raid, m: 'raid', x: s.w - me.sx, y: s.h - me.sy });
 
     // --- Aanvallen ---
@@ -105,7 +109,7 @@ export class Ai {
       const done = o.st === 4 && !this.known(sim).some((b) => sq(b.tx - o.x, b.ty - o.y) < 300);
       if (o.st === 2 || worth < need * 0.2) {
         out.push({ k: 'officer', o: main, m: 'guard', x: me.sx, y: me.sy });
-        this.nextAttack = s.tick + L.pause * TPS;
+        this.nextAttack = s.tick + (late ? 10 : L.pause) * TPS;
       } else if (done) {
         this.target = this.goal(sim);
         if (sq(this.target.x - o.x, this.target.y - o.y) > 9) out.push({ k: 'officer', o: main, m: 'attack', ...this.target });

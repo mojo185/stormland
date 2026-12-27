@@ -11,6 +11,7 @@ import { T, generateMap, rand } from './mapgen';
 import { Nav } from './nav';
 import type { Building, Cmd, MatchCfg, Officer, Player, PlayerCmd, Shot, SimEvent, State, Unit } from './state';
 import { initWeather, usePower, weatherStep } from './weather';
+import { attackBonus, defenceBonus, hidden, knows, learn, moral, officerKey, speedBonus, useAbility } from './character';
 import { giveOrder, officersStep } from './officers';
 
 const CELL = 4;
@@ -165,8 +166,12 @@ export class Sim {
   }
   addOfficer(owner: number, trait: Trait) {
     const p = this.s.players[owner];
+    // Geen twee officieren met dezelfde naam (vijf namen per karakter).
+    let name = Math.floor(rand(this.s) * 1000);
+    while (p.officers.some((o) => o.trait === trait && o.name % 5 === name % 5)) name++;
     p.officers.push({
-      name: Math.floor(rand(this.s) * 1000), trait, lvl: 1, xp: 0, unit: 0, respawn: 0, mode: 'free', x: p.sx, y: p.sy, st: 4, since: this.s.tick,
+      morale: 50, lessons: [], prog: {}, abUntil: 0, abReady: 0, grudge: -1, kills: 0, lost: 0,
+      name, trait, lvl: 1, xp: 0, unit: 0, respawn: 0, mode: 'free', x: p.sx, y: p.sy, st: 4, since: this.s.tick,
     });
   }
   spawnOfficer(owner: number, o: number): boolean {
@@ -334,6 +339,9 @@ export class Sim {
         break;
       case 'officer':
         if (pl.officers[c.o] && ['free', 'attack', 'hold', 'raid', 'guard'].includes(c.m)) giveOrder(this, p, c.o, c.m, c.x, c.y);
+        break;
+      case 'ability':
+        if (!useAbility(this, p, c.o)) this.events.push({ e: 'deny', owner: p, why: 'ability' });
         break;
       case 'recruit':
         if (c.o === -1 || pl.officers[c.o]) pl.recruit = c.o;
@@ -509,7 +517,7 @@ export class Sim {
           let bd = 1e9;
           let id = 0;
           this.near(x, y, d.weapon.range, (u, dist) => {
-            if (this.enemy(u.owner, b.owner) && dist < bd && this.sees(p.team, u.x, u.y)) {
+            if (this.enemy(u.owner, b.owner) && dist < bd && this.sees(p.team, u.x, u.y) && !hidden(this, u, dist)) {
               bd = dist;
               id = u.id;
             }
@@ -541,7 +549,9 @@ export class Sim {
 
     // Overstroming: wie in de bedding staat moet eruit en raakt beschadigd.
     if (!hover && s.tiles[Math.floor(u.y) * s.w + Math.floor(u.x)] === T.RIVER && s.weather.high) {
-      this.hurt(u, u.max * 0.012, -1, 0, -1);
+      const wet = this.officerOf(u);
+      if (wet) learn(this, u.owner, u.off, 'river', 1);
+      this.hurt(u, u.max * (wet && knows(wet, 'river') ? 0.003 : 0.012), -1, 0, -1);
       if (u.hp <= 0) return;
       const k = this.nav.nearest(u.x, u.y, false);
       this.drive(u, (k % s.w) + 0.5, Math.floor(k / s.w) + 0.5, 0.6, true);
@@ -574,7 +584,7 @@ export class Sim {
     }
 
     let t = u.target ? this.target(u.target) : undefined;
-    if (t && (!this.enemy(t.o.owner, u.owner) || t.o.hp <= 0)) t = undefined;
+    if (t && (!this.enemy(t.o.owner, u.owner) || t.o.hp <= 0 || (!t.b && hidden(this, t.o as Unit, this.dist(u, t))))) t = undefined;
     if (!t) {
       u.target = 0;
       if (u.order === 'attack') {
@@ -636,7 +646,7 @@ export class Sim {
     let bs = -1e9;
     this.near(u.x, u.y, r + 0.5, (o, d) => {
       if (!this.enemy(o.owner, u.owner) || !this.sees(team, o.x, o.y)) return;
-      if (wp.min && d < wp.min) return;
+      if ((wp.min && d < wp.min) || hidden(this, o, d)) return;
       const sc = wp.vs[UNITS[o.type].armor] * 5 - d + (o.id === u.target ? 1.5 : 0) + (1 - o.hp / o.max) * 1.5 - (o.type === 'harv' ? 1.5 : 0);
       if (sc > bs) {
         bs = sc;
@@ -752,12 +762,15 @@ export class Sim {
     const isB = 'build' in o;
     if (owner >= 0 && off >= 0) {
       const of = s.players[owner].officers[off];
-      if (of?.unit) amount *= 1 + 0.04 * of.lvl + (of.trait === 'bold' ? 0.12 : 0);
+      if (of?.unit) amount *= attackBonus(this, of, o);
     }
     if (!isB) {
       const u = o as Unit;
       const of = this.officerOf(u);
-      if (of) amount *= 1 - 0.03 * of.lvl - (of.trait === 'careful' ? 0.12 : 0);
+      if (of) {
+        amount *= defenceBonus(this, of, owner < 0);
+        if (owner >= 0 && (of.mode === 'hold' || of.mode === 'guard')) learn(this, u.owner, u.off, 'wall', amount);
+      }
       if (u.shield > s.tick) amount *= 0.7;
       // Terugvechten als je stilstaat
       if (src && u.order === 'idle' && !u.target && UNITS[u.type].weapon) u.target = src;
@@ -781,6 +794,19 @@ export class Sim {
       s.players[owner].stats.kills++;
       const of = off >= 0 ? s.players[owner].officers[off] : undefined;
       if (of && of.unit) {
+        const v = isB ? undefined : (o as Unit);
+        of.kills++;
+        learn(this, owner, off, isB ? 'siege' : v!.type === 'harv' ? 'thief' : UNITS[v!.type].armor === 'inf' ? 'crowd' : 'armor', 1);
+        moral(this, owner, off, isB ? 5 : UNITS[v!.type].cost / 280);
+        if (v?.type === 'officer') {
+          if (of.grudge === officerKey(v.owner, v.off)) {
+            of.grudge = -1;
+            moral(this, owner, off, 25);
+            this.report(owner, off, 'revenge');
+          }
+          const foe = p.officers[v.off];
+          if (foe) foe.grudge = officerKey(owner, off);
+        }
         of.xp += isB ? BUILDINGS[type as BuildingType].cost * 0.5 + 200 : UNITS[type as UnitType].cost;
         while (of.lvl < MAX_LEVEL && of.xp >= LEVEL_XP[of.lvl + 1]) {
           of.lvl++;
@@ -788,12 +814,18 @@ export class Sim {
         }
       }
     }
+    if (!isB && (o as Unit).off >= 0 && type !== 'officer') {
+      const own = p.officers[(o as Unit).off];
+      if (own) own.lost++;
+      moral(this, o.owner, (o as Unit).off, -1.2 - UNITS[type as UnitType].cost / 220);
+    }
     if (type === 'officer') {
       const u = o as Unit;
       const of = p.officers[u.off];
       if (of) {
         of.unit = 0;
         of.respawn = s.tick + OFFICER_RESPAWN;
+        of.morale = Math.max(15, of.morale - 15);
         this.report(u.owner, u.off, 'down');
       }
     }
@@ -856,9 +888,9 @@ export class Sim {
     const p = s.players[u.owner];
     const storm = this.inStorm(u.x, u.y);
     if (p.faction === 'rider') v *= storm ? 1.35 : 1.06;
-    else if (storm && u.shield <= s.tick) v *= 0.85;
     const of = this.officerOf(u);
-    if (of?.trait === 'cunning') v *= 1.12;
+    if (storm && p.faction !== 'rider' && u.shield <= s.tick && !(of && knows(of, 'storm'))) v *= 0.85;
+    if (of) v *= speedBonus(this, of);
     this.face(u, dx, dy);
     if (!u.target) [u.ax, u.ay] = turn(u.ax, u.ay, u.fx, u.fy, 0.3);
     const dot = (u.fx * dx + u.fy * dy) / l;
