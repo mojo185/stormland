@@ -4,11 +4,14 @@ import { BUILDINGS, UNITS } from '../sim/rules';
 import type { BuildingType, Faction, UnitType } from '../sim/rules';
 import type { Building, SimEvent, State, Unit } from '../sim/state';
 import type { Sim } from '../sim/sim';
-import { LOOK, TEAM_COLORS } from '../theme';
+import { BIOME, LOOK, TEAM_COLORS } from '../theme';
 import { buildingModel, unitModel } from './models';
 import type { Part } from './models';
 import { Fx } from './fx';
 import { U, World, solid } from './world';
+import { loadGround, skyEnv } from './surface';
+import { loadTrees } from './flora';
+import { Post } from './post';
 
 const CAP = 260;
 interface Batch { mesh: THREE.InstancedMesh; part: Part; team: THREE.InstancedBufferAttribute; n: number }
@@ -54,6 +57,10 @@ export class View {
   private placeKey = '';
   private colors: THREE.Color[] = [];
   private crystalTick = -1;
+  /** zachte schaduw vlak onder eenheden en gebouwen */
+  private blobs: THREE.InstancedMesh;
+  private post: Post | null = null;
+  private glow = [0, 1].map(() => new THREE.PointLight('#ff9a40', 0, 7, 1.6));
   private low = false;
   private slow = 0;
   private spin = 0;
@@ -61,11 +68,21 @@ export class View {
   height = 1;
 
   constructor(canvas: HTMLCanvasElement) {
+    // alvast laden, dan zijn de portretten in het menu ook compleet
+    void loadGround();
+    void loadTrees();
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFShadowMap;
-    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.gl.toneMappingExposure = 1.12;
+    this.gl.toneMapping = THREE.AgXToneMapping;
+    this.gl.toneMappingExposure = 1.42;
+    this.scene.environment = skyEnv(this.gl);
+    try {
+      this.post = new Post();
+    } catch {
+      this.post = null;
+      this.plain();
+    }
     this.scene.background = new THREE.Color('#0c1215');
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -73,6 +90,14 @@ export class View {
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target, this.sky);
     this.rings = new THREE.InstancedMesh(new THREE.RingGeometry(0.9, 1, 30).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d8fff4', transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }), 400);
+    this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      vertexShader: 'varying vec2 q; void main(){ q = uv*2.-1.; gl_Position = projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }',
+      fragmentShader: 'varying vec2 q; void main(){ vec2 a = abs(q); float d = length(max(a - .35, 0.)) / .65; gl_FragColor = vec4(0.,0.,0., .62*pow(clamp(1.-d,0.,1.),1.5)); }',
+    }), 700);
+    this.blobs.frustumCulled = false;
+    this.blobs.renderOrder = 1;
+    this.scene.add(this.blobs, ...this.glow);
     this.rings.frustumCulled = false;
     this.rings.renderOrder = 2;
     this.scene.add(this.rings);
@@ -86,6 +111,7 @@ export class View {
     this.gl.setSize(this.width, this.height, false);
     this.cam.aspect = this.width / this.height;
     this.cam.updateProjectionMatrix();
+    this.post?.resize(this.width * this.gl.getPixelRatio(), this.height * this.gl.getPixelRatio());
     this.fx?.setScale(this.height * this.gl.getPixelRatio());
   }
 
@@ -100,6 +126,7 @@ export class View {
     this.world = new World(sim.s);
     this.fx = new Fx(this.world);
     this.scene.add(this.world.group, this.fx.group);
+    this.world.setDetail(!this.low);
     this.colors = sim.s.players.map((_, i) => new THREE.Color(playerColor(sim.s, i)));
     this.crystalTick = -1;
     this.resize();
@@ -155,13 +182,13 @@ export class View {
     }
     return b;
   }
-  private put(bs: Batch[], base: THREE.Matrix4, yaw: number, aim: number, spin: number, color: THREE.Color) {
+  private put(bs: Batch[], base: THREE.Matrix4, yaw: number, aim: number, spin: number, color: THREE.Color, step = 0) {
     for (const b of bs) {
       if (b.n >= CAP) continue;
       const { move, at } = b.part;
       if (move === 'still') b.mesh.setMatrixAt(b.n, base);
       else {
-        eul.set(move === 'spinX' ? spin : 0, move === 'aim' ? aim - yaw : move === 'spinY' ? spin * 0.4 : 0, 0);
+        eul.set(move === 'spinX' ? spin : 0, move === 'aim' ? aim - yaw : move === 'spinY' ? spin * 0.4 : 0, move === 'legA' ? step : move === 'legB' ? -step : 0);
         loc.compose(v3.set(...at), quat.setFromEuler(eul), one);
         b.mesh.setMatrixAt(b.n, loc.premultiply(base));
       }
@@ -200,6 +227,10 @@ export class View {
 
     for (const bs of this.batches.values()) for (const b of bs) b.n = 0;
     let rings = 0;
+    let blobs = 0;
+    const blob = (x: number, y: number, z: number, r: number, yaw: number, len = r) => {
+      if (blobs < 700) this.blobs.setMatrixAt(blobs++, mat4.makeRotationY(yaw).scale(v3.set(len, 1, r)).setPosition(x, y, z));
+    };
     const ring = (x: number, y: number, z: number, r: number) => {
       if (rings < 400) this.rings.setMatrixAt(rings++, mat4.makeScale(r, 1, r).setPosition(x, y, z));
     };
@@ -214,14 +245,19 @@ export class View {
       const aim = lerpAngle(g.pt, g.t, alpha);
       const moved = Math.abs(g.x - g.px) + Math.abs(g.y - g.py);
       let sc = 1;
+      let step = 0;
       if (UNITS[u.type].armor === 'inf') {
-        sc = 1.18;
+        sc = 1.02;
         if (moved > 0.02) {
           g.walk += dt * 13;
-          p.y += Math.abs(Math.sin(g.walk)) * 0.07;
+          step = Math.sin(g.walk) * 0.62;
+          p.y += Math.abs(Math.cos(g.walk)) * 0.035;
         }
       } else if (UNITS[u.type].hover) p.y += Math.sin(U.time.value * 2.4 + u.id) * 0.05;
       else if (moved > 0.1 && Math.random() < dt * 3 && p.y > -0.4) fx.spawn(p.x - Math.cos(yaw) * 0.5, p.y + 0.1, p.z + Math.sin(yaw) * 0.5, 1, { color: '#b7a684', spread: 0.3, up: 0.3, size: 0.3, grow: 0.7, max: 0.8, a: 0.22 });
+      const wide = UNITS[u.type].radius;
+      blob(p.x, world.at(p.x, p.z) < p.y - 0.4 ? p.y - 0.02 : world.at(p.x, p.z) + 0.02, p.z, wide * 1.35, yaw, wide * (sc > 1 ? 1.35 : 1.9));
+      if (moved > 0.05 && sc === 1 && !UNITS[u.type].hover && Math.random() < dt * 6) world.scar(p.x, p.z, wide * 0.9, UNITS[u.type].armor === 'heavy' ? 0.05 : 0.025, 0);
       // helling volgen
       const ahead = world.at(p.x + Math.cos(yaw) * 0.5, p.z - Math.sin(yaw) * 0.5);
       const back = world.at(p.x - Math.cos(yaw) * 0.5, p.z + Math.sin(yaw) * 0.5);
@@ -230,7 +266,7 @@ export class View {
       mat4.compose(p, quat.setFromEuler(eul), v3.set(sc, sc, sc));
       eul.order = 'XYZ';
       const d = UNITS[u.type].weapon && this.unitAims(u.type) ? aim : yaw;
-      this.put(this.batch(`${u.type}/${f}`, () => unitModel(u.type, f)), mat4.clone(), yaw, d, 0, this.colors[u.owner]);
+      this.put(this.batch(`${u.type}/${f}`, () => unitModel(u.type, f)), mat4.clone(), yaw, d, 0, this.colors[u.owner], step);
       if (u.hp < u.max * 0.45 && UNITS[u.type].armor !== 'inf' && Math.random() < dt * 5) fx.spawn(p.x, p.y + 0.6, p.z, 1, { color: '#2e2c2b', spread: 0.2, up: 0.9, size: 0.3, grow: 0.7, max: 1.1, a: 0.5 });
       if (u.type === 'harv' && u.hst === 1 && Math.random() < dt * 9) fx.spawn(p.x + Math.cos(yaw) * 0.7, p.y + 0.25, p.z - Math.sin(yaw) * 0.7, 1, { color: LOOK.crystal, spread: 0.8, up: 1.4, size: 0.12, max: 0.5, grav: 4 });
       const of = u.off >= 0 ? s.players[u.owner].officers[u.off] : undefined;
@@ -250,6 +286,7 @@ export class View {
       const x = b.tx + b.size / 2;
       const z = b.ty + b.size / 2;
       const y = world.at(x, z);
+      blob(x, y + 0.03, z, b.size * 0.78, 0);
       const done = b.build === 0 ? 1 : Math.max(0.12, b.hp / b.max);
       mat4.makeScale(1, done, 1).setPosition(x, y, z);
       const low = b.build > 0 || (BUILDINGS[b.type].power < 0 && s.players[b.owner].drain > s.players[b.owner].power);
@@ -270,13 +307,21 @@ export class View {
           b.team.needsUpdate = true;
         }
       }
+    this.blobs.count = blobs;
+    this.blobs.instanceMatrix.needsUpdate = true;
     this.rings.count = rings;
     this.rings.instanceMatrix.needsUpdate = true;
 
     fx.update(dt);
+    this.glow.forEach((g, i) => {
+      const l = fx.lights[fx.lights.length - 1 - i];
+      g.intensity = l ? 26 * l.k * (1 - l.t / 0.35) : 0;
+      if (l) g.position.set(l.x, l.y, l.z);
+    });
     this.light(s, dt);
     this.camera(fx.shake);
-    this.gl.render(this.scene, this.cam);
+    if (this.post) this.post.render(this.gl, this.scene, this.cam);
+    else this.gl.render(this.scene, this.cam);
     this.adapt(dt);
   }
   private unitAims(t: UnitType) {
@@ -288,17 +333,23 @@ export class View {
     const L = w.phase === 2 && w.kind !== 'thunder' ? LOOK.sky[w.kind] : LOOK.light[w.phase === 3 && w.kind !== 'thunder' ? 1 : w.phase];
     const k = Math.min(1, dt * 0.8);
     const c = new THREE.Color();
-    this.sun.color.lerp(c.set(L.sun), k);
-    this.sun.intensity += (L.power - this.sun.intensity) * k;
+    const tmp = new THREE.Color();
+    const bio = BIOME[s.map];
+    this.sun.color.lerp(c.set(L.sun).multiply(tmp.set(bio.sun)).lerp(tmp.set('#fff'), 0.4), k);
+    this.sun.intensity += (L.power * 1.6 - this.sun.intensity) * k;
     this.sky.color.lerp(c.set(L.sky), k);
     this.sky.groundColor.lerp(c.set(L.ground), k);
-    this.sky.intensity += (L.amb - this.sky.intensity) * k;
+    this.sky.intensity += (L.amb * 0.5 - this.sky.intensity) * k;
+    this.scene.environmentIntensity = this.sky.intensity * 0.42;
+    U.sunCol.value.copy(this.sun.color).multiplyScalar(this.sun.intensity / 4);
+    U.skyCol.value.copy(this.sky.color).multiplyScalar(0.5 + this.sun.intensity * 0.08);
     const r = Math.min(46, this.dist * 0.72 * Math.max(1, this.cam.aspect * 0.8) + 4);
     // op hele stappen, anders trillen schaduwen bij het schuiven
     const sx = Math.round(this.tx);
     const sy = Math.round(this.ty);
     this.sun.target.position.set(sx, 0, sy - 2);
-    this.sun.position.set(sx - 24, 34, sy + 12);
+    this.sun.position.set(sx - 26, 33, sy + 9);
+    U.sunDir.value.set(-26, 33, 11).normalize();
     const o = this.sun.shadow.camera;
     if (Math.abs(o.right - r) > 0.5) {
       o.left = o.bottom = -r;
@@ -316,6 +367,11 @@ export class View {
     this.cam.lookAt(this.tx + s, 0, this.ty + s);
     this.cam.updateMatrixWorld();
   }
+  /** Zonder nabewerking komt het contrast uit de filmcurve zelf. */
+  private plain() {
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    this.gl.toneMappingExposure = 0.72;
+  }
   /** Traag toestel? Dan eerst lagere resolutie, daarna geen schaduw. */
   private adapt(dt: number) {
     if (document.hidden || dt > 0.5) return;
@@ -326,6 +382,10 @@ export class View {
       this.sun.shadow.mapSize.set(1024, 1024);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
+      this.post?.dispose();
+      this.post = null;
+      this.plain();
+      this.world?.setDetail(false);
       this.resize();
     } else if (this.slow > 0.045 && this.low && this.sun.castShadow) {
       this.sun.castShadow = false;
@@ -377,40 +437,20 @@ export class View {
 
   /** Kleine portretten van alle eenheden en gebouwen, gerenderd met de echte modellen. */
   thumbs(f: Faction, color: string): Record<string, string> {
-    const size = 112;
+    const size = 144;
     const gl = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     gl.setSize(size, size);
-    gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = 1.25;
-    const scene = new THREE.Scene();
-    const sun = new THREE.DirectionalLight('#fff0d8', 3.4);
-    sun.position.set(-1.5, 3, 2.2);
-    scene.add(sun, new THREE.HemisphereLight('#bfe0ea', '#6b5b45', 1.6));
-    const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 60);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75 });
+    const st = studio(gl);
     const out: Record<string, string> = {};
-    const c = new THREE.Color(color);
     const shot = (key: string, parts: Part[], yaw: number) => {
-      const g = new THREE.Group();
-      for (const p of parts) {
-        const geo = p.geo;
-        const col = geo.attributes.color as THREE.BufferAttribute;
-        for (let i = 0; i < col.count; i++) if (geo.attributes.team.getX(i)) col.setXYZ(i, c.r, c.g, c.b);
-        const m = new THREE.Mesh(geo, mat);
-        m.position.set(...p.at);
-        g.add(m);
-      }
+      const g = st.group(parts, color);
       g.rotation.y = yaw;
-      scene.add(g);
-      const box = new THREE.Box3().setFromObject(g);
-      const mid = box.getCenter(new THREE.Vector3());
-      const r = box.getSize(new THREE.Vector3()).length() / 2;
-      cam.position.copy(mid).add(new THREE.Vector3(0, 0.55, 1).normalize().multiplyScalar(r / Math.sin((24 * Math.PI) / 360) * 0.88));
-      cam.lookAt(mid);
-      gl.render(scene, cam);
-      out[key] = gl.domElement.toDataURL('image/png');
-      scene.remove(g);
-      for (const p of parts) p.geo.dispose();
+      st.scene.add(g);
+      st.frame(g, 0.55, 0.88);
+      gl.render(st.scene, st.cam);
+      out[key] = gl.domElement.toDataURL('image/webp', 0.9);
+      st.scene.remove(g);
+      g.children.forEach((m) => (m as THREE.Mesh).geometry.dispose());
     };
     for (const t of Object.keys(UNITS) as UnitType[]) shot(t, unitModel(t, f), -0.6);
     for (const t of Object.keys(BUILDINGS) as BuildingType[]) shot(t, buildingModel(t, f), -0.5);
@@ -418,4 +458,46 @@ export class View {
     gl.forceContextLoss();
     return out;
   }
+}
+
+/** Fotostudio voor losse modellen: portretten in het paneel en overzichten. */
+export function studio(gl: THREE.WebGLRenderer) {
+  gl.toneMapping = THREE.ACESFilmicToneMapping;
+  gl.toneMappingExposure = 0.72;
+  const scene = new THREE.Scene();
+  scene.environment = skyEnv(gl);
+  scene.environmentIntensity = 0.75;
+  const sun = new THREE.DirectionalLight('#fff0d8', 3.6);
+  sun.position.set(-1.5, 2.6, 2.2);
+  const rim = new THREE.DirectionalLight('#c8dbe6', 1.1);
+  rim.position.set(2, 1.4, -2.4);
+  scene.add(sun, rim);
+  const cam = new THREE.PerspectiveCamera(24, 1, 0.1, 80);
+  const mat = solid(true, false);
+  return {
+    scene, cam, sun,
+    group(parts: Part[], color: string) {
+      const c = new THREE.Color(color);
+      const g = new THREE.Group();
+      for (const p of parts) {
+        const geo = p.geo.clone();
+        const n = geo.attributes.position.count;
+        const t = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) c.toArray(t, i * 3);
+        geo.setAttribute('iTeam', new THREE.BufferAttribute(t, 3));
+        const m = new THREE.Mesh(geo, mat);
+        m.castShadow = m.receiveShadow = true;
+        m.position.set(...p.at);
+        g.add(m);
+      }
+      return g;
+    },
+    frame(o: THREE.Object3D, up: number, zoom: number) {
+      const box = new THREE.Box3().setFromObject(o);
+      const mid = box.getCenter(new THREE.Vector3());
+      const r = box.getSize(new THREE.Vector3()).length() / 2;
+      cam.position.copy(mid).add(new THREE.Vector3(0, up, 1).normalize().multiplyScalar((r / Math.sin((24 * Math.PI) / 360)) * zoom));
+      cam.lookAt(mid);
+    },
+  };
 }
