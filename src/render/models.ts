@@ -1,301 +1,613 @@
-// Modellen uit eenvoudige vormen, gebouwd in code: geen losse bestanden, en per wereld te vervangen.
+// Alle eenheden en gebouwen, op geloofwaardige verhoudingen: kleine deuren en ramen, dunne lopen, veel los materieel.
+// Keerders: camouflage in grijsgroen, staal en beton. Stormruiters: woestijntinten, golfplaat, zeildoek en koperen spoelen.
+// Teamkleur zit in doffe verf op torens en daken, en in vlaggen en merktekens.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingType, Faction, UnitType } from '../sim/rules';
-import { LOOK } from '../theme';
+import { Kit, bakeAO } from './kit';
+import type { Mat, Opt, V3 } from './kit';
 
-const TEAM = 'team';
-type Opt = { rx?: number; ry?: number; rz?: number };
-type V3 = [number, number, number];
-
-class Kit {
-  parts: THREE.BufferGeometry[] = [];
-  add(g: THREE.BufferGeometry, color: string, p: V3, o: Opt = {}): this {
-    const n = g.index ? g.toNonIndexed() : g;
-    n.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0)), new THREE.Vector3(1, 1, 1)));
-    n.computeVertexNormals();
-    n.deleteAttribute('uv');
-    const c = new THREE.Color(color === TEAM ? '#ffffff' : color);
-    const cnt = n.attributes.position.count;
-    const col = new Float32Array(cnt * 3);
-    for (let i = 0; i < cnt; i++) c.toArray(col, i * 3);
-    n.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    n.setAttribute('team', new THREE.BufferAttribute(new Float32Array(cnt).fill(color === TEAM ? 1 : 0), 1));
-    this.parts.push(n);
-    return this;
-  }
-  box(s: V3, c: string, p: V3, o?: Opt) {
-    return this.add(new THREE.BoxGeometry(...s), c, p, o);
-  }
-  /** taps toelopend blok: onderkant s, bovenkant s*k */
-  wedge(s: V3, k: number, c: string, p: V3, o?: Opt) {
-    const g = new THREE.BoxGeometry(...s);
-    const a = g.attributes.position;
-    for (let i = 0; i < a.count; i++) if (a.getY(i) > 0) a.setXYZ(i, a.getX(i) * k, a.getY(i), a.getZ(i) * k);
-    return this.add(g, c, p, o);
-  }
-  cyl(rt: number, rb: number, h: number, c: string, p: V3, o?: Opt, seg = 10) {
-    return this.add(new THREE.CylinderGeometry(rt, rb, h, seg), c, p, o);
-  }
-  ball(r: number, c: string, p: V3, d = 1) {
-    return this.add(new THREE.IcosahedronGeometry(r, d), c, p);
-  }
-  dome(r: number, c: string, p: V3) {
-    return this.add(new THREE.SphereGeometry(r, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2), c, p);
-  }
-  ring(r: number, t: number, c: string, p: V3, o?: Opt) {
-    return this.add(new THREE.TorusGeometry(r, t, 6, 18), c, p, o);
-  }
-  done() {
-    return mergeGeometries(this.parts)!;
-  }
-}
 const H = Math.PI / 2;
-const DARK = '#23282c';
-const TIRE = '#1c1f22';
-const GLOW = LOOK.crystal;
+/** t: textuurlaag (0 geverfd metaal, 1 kaal staal, 2 beton, 3 golfplaat, 4 doek, 5 vloer) */
+const mat = (c: string, r: number, m: number, t: number, o: Partial<Mat> = {}): Mat => ({ c, r, m, t, ...o });
+const GUN = mat('#33373a', 0.45, 0.7, 1);
+const STEEL = mat('#7c8184', 0.42, 0.85, 1);
+const RUB = mat('#1d1c1b', 0.95, 0, 4, { wear: 0 });
+const TRACK = mat('#3b3531', 0.6, 0.65, 1);
+const GLASS = mat('#0d171b', 0.08, 0.5, 0, { p: 0, wear: 0, flat: true });
+const GLOW = mat('#6fd8c6', 0.3, 0, 0, { g: 0.7, wear: 0, flat: true });
+const LIT = mat('#e8b877', 0.4, 0, 0, { g: 0.55, wear: 0, flat: true });
+const LAMP = mat('#d9d6c8', 0.15, 0.3, 0, { g: 0.12, wear: 0, flat: true });
+const RED = mat('#c23a22', 0.35, 0, 0, { g: 0.5, wear: 0, flat: true });
+const WARN = mat('#b58a2c', 0.65, 0.1, 0);
+const CONC = mat('#8a867d', 0.93, 0, 2, { wear: 0.1 });
+const FLOOR = mat('#716d67', 0.95, 0, 5, { wear: 0.1 });
+const COP = mat('#96583a', 0.42, 0.85, 1);
+const RUST = mat('#6b4a38', 0.85, 0.3, 1);
+const SKIN = mat('#8f6a52', 0.75, 0, 4, { wear: 0 });
+const NET = mat('#4d4a38', 1, 0, 4, { wear: 0 });
+const WOOD = mat('#6b5438', 0.9, 0, 4, { wear: 0.2 });
+const ORE = mat('#7fa89d', 0.1, 0.3, 0, { g: 0.06, wear: 0, flat: true });
+interface Look { a: Mat; b: Mat; c: Mat; team: Mat; cloth: Mat; web: Mat; tarp: Mat; roof: Mat; wall: Mat }
+const LOOKS: Record<Faction, Look> = {
+  keer: {
+    a: mat('#5f6557', 0.72, 0.15, 0, { p: 0.7, camo: true }), b: mat('#3c413c', 0.7, 0.3, 0, { p: 0.4 }), c: mat('#7b7f73', 0.7, 0.2, 0, { p: 0.6 }),
+    team: mat('#5f6557', 0.68, 0.12, 0, { p: 0.7, team: 0.56 }), cloth: mat('#4a4f43', 0.96, 0, 4, { wear: 0 }), web: mat('#33362e', 0.95, 0, 4, { wear: 0 }), tarp: mat('#4d5344', 0.95, 0, 4, { wear: 0 }),
+    roof: mat('#62676a', 0.7, 0.35, 3), wall: mat('#7f8079', 0.92, 0, 2, { p: 0.35, wear: 0.15 }),
+  },
+  rider: {
+    a: mat('#a08c68', 0.75, 0.1, 0, { p: 0.7, camo: true }), b: mat('#55483a', 0.72, 0.3, 0, { p: 0.4 }), c: mat('#b5a583', 0.72, 0.12, 0, { p: 0.6 }),
+    team: mat('#a08c68', 0.7, 0.1, 0, { p: 0.7, team: 0.56 }), cloth: mat('#8a7a5b', 0.96, 0, 4, { wear: 0 }), web: mat('#54462f', 0.95, 0, 4, { wear: 0 }), tarp: mat('#9b8a69', 0.95, 0, 4, { wear: 0 }),
+    roof: mat('#94836a', 0.75, 0.35, 3), wall: mat('#a3957b', 0.93, 0, 2, { p: 0.3, wear: 0.15 }),
+  },
+};
+const FLAG = mat('#ffffff', 0.9, 0, 4, { team: 1, wear: 0 });
+const MARK = mat('#ffffff', 0.7, 0, 0, { team: 1, p: 0 });
 
-export type Motion = 'still' | 'aim' | 'spinX' | 'spinY';
-export interface Part {
-  geo: THREE.BufferGeometry;
-  move: Motion;
-  at: V3;
+/** still: vast; aim: draait mee met het doel; spin: draait door; legA/legB: benen */
+export type Motion = 'still' | 'aim' | 'spinX' | 'spinY' | 'legA' | 'legB';
+export interface Part { geo: THREE.BufferGeometry; move: Motion; at: V3 }
+const part = (k: Kit, move: Motion = 'still', at: V3 = [0, 0, 0]): Part => ({ geo: k.done(), move, at });
+
+// ---- onderdelen ----
+function track(k: Kit, len: number, h: number, w: number, z: number, wheels: number) {
+  const l = len / 2;
+  const s = Math.sign(z);
+  const loop: [number, number][] = [[-l + h * 0.55, 0], [l - h * 0.7, 0], [l - h * 0.12, h * 0.42], [l, h * 0.68], [l - h * 0.1, h * 0.93], [l - h * 0.34, h], [-l + h * 0.34, h], [-l + h * 0.08, h * 0.92], [-l, h * 0.66], [-l + h * 0.12, h * 0.36]];
+  // band als dunne lus van schakels
+  for (let i = 0; i < loop.length; i++) {
+    const [x0, y0] = loop[i], [x1, y1] = loop[(i + 1) % loop.length];
+    const d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(d / 0.052)), an = Math.atan2(y1 - y0, x1 - x0);
+    for (let j = 0; j < n; j++) { const t = (j + 0.5) / n; k.box([(d / n) * 0.8, 0.022, w], TRACK, [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + 0.011, z], { rz: an, b: 0 }); }
+  }
+  k.box([len * 0.8, h * 0.7, w * 0.5], RUB, [0, h * 0.52, z - s * w * 0.12], { b: 0 });
+  const r = Math.min(h * 0.34, ((len - h * 1.1) / wheels) * 0.5);
+  for (let i = 0; i < wheels; i++) {
+    const x = -l + h * 0.72 + (i / (wheels - 1)) * (len - h * 1.55);
+    k.cyl(r, r, 0.035, RUB, [x, r + 0.022, z + s * w * 0.34], { rx: H, seg: 12 }).cyl(r * 0.72, r * 0.78, 0.04, k.hull ?? STEEL, [x, r + 0.022, z + s * w * 0.36], { rx: H, seg: 10 });
+  }
+  for (const x of [-l + h * 0.36, l - h * 0.36]) k.cyl(h * 0.26, h * 0.26, 0.04, GUN, [x, h * 0.66, z + s * w * 0.34], { rx: H, seg: 9 });
 }
-const still = (k: Kit): Part => ({ geo: k.done(), move: 'still', at: [0, 0, 0] });
-const aim = (k: Kit, at: V3): Part => ({ geo: k.done(), move: 'aim', at });
+function wheel(k: Kit, r: number, w: number, x: number, z: number, hub: Mat = GUN) {
+  const s = Math.sign(z) || 1;
+  k.lathe([[r * 0.55, -w / 2], [r * 0.9, -w / 2], [r, -w * 0.32], [r, w * 0.32], [r * 0.9, w / 2], [r * 0.55, w / 2]], RUB, [x, r, z], { rx: H, seg: 16 });
+  for (let i = 0; i < 16; i++) { const q = (i / 16) * 6.283; k.box([0.014, r * 0.2, w * 0.8], RUB, [x + Math.cos(q) * r, r + Math.sin(q) * r, z], { rz: q, b: 0 }); }
+  k.cyl(r * 0.56, r * 0.6, w * 0.72, hub, [x, r, z], { rx: H, seg: 12 }).cyl(r * 0.2, r * 0.22, w * 0.92, STEEL, [x, r, z + s * 0.004], { rx: H, seg: 7 });
+}
+function barrel(k: Kit, x: number, y: number, z: number, len: number, r: number, sleeve: Mat = GUN) {
+  k.rod([x, y, z], [x + len, y, z], r, sleeve, r * 0.86).rod([x + len * 0.44, y, z], [x + len * 0.62, y, z], r * 1.4, sleeve).rod([x + len * 0.94, y, z], [x + len * 1.03, y, z], r * 1.35, GUN).rod([x + len * 1.031, y, z], [x + len * 1.033, y, z], r * 0.75, RUB);
+}
+const mg = (k: Kit, x: number, y: number, z: number, l = 0.2) => k.box([0.07, 0.022, 0.018], GUN, [x, y, z], { b: 0 }).rod([x + 0.03, y, z], [x + l, y, z], 0.006, GUN).box([0.03, 0.03, 0.025], NET, [x, y - 0.008, z + 0.022], { b: 0 });
+const hatch = (k: Kit, x: number, y: number, z: number, m: Mat, r = 0.06) => {
+  k.cyl(r, r * 1.06, 0.018, m, [x, y, z], { seg: 12 }).box([r * 0.5, 0.012, 0.012], GUN, [x, y + 0.013, z], { b: 0 });
+  for (let i = 0; i < 5; i++) { const q = i * 1.05 - 2.1; k.box([0.016, 0.018, 0.024], GLASS, [x + Math.cos(q) * r * 1.2, y, z + Math.sin(q) * r * 1.2], { ry: -q, b: 0 }); }
+};
+const roll = (k: Kit, x: number, y: number, z: number, l: number, m: Mat, along: 'x' | 'z' = 'z', r = 0.028) => {
+  const o = along === 'z' ? { rx: H } : { rz: H };
+  k.cyl(r, r, l, m, [x, y, z], { ...o, seg: 9 });
+  for (const s of [-0.3, 0.3]) k.cyl(r * 1.08, r * 1.08, 0.01, RUB, [x + (along === 'x' ? s * l : 0), y, z + (along === 'z' ? s * l : 0)], { ...o, seg: 9 });
+};
+const can = (k: Kit, x: number, y: number, z: number, m: Mat) => k.box([0.03, 0.075, 0.055], m, [x, y, z], { b: 0.006 }).box([0.012, 0.01, 0.03], GUN, [x, y + 0.042, z], { b: 0 });
+const smoke = (k: Kit, x: number, y: number, z: number, s: number) => { for (let i = 0; i < 4; i++) k.rod([x - i * 0.03, y, z], [x - i * 0.03 + 0.028, y + 0.028, z + s * 0.032], 0.0105, GUN); };
+const grille = (k: Kit, x: number, y: number, z: number, l: number, w: number, n: number) => { k.box([l, 0.012, w], RUB, [x, y, z], { b: 0 }); for (let i = 0; i < n; i++) k.box([(l / n) * 0.45, 0.018, w * 0.96], GUN, [x - l / 2 + ((i + 0.5) * l) / n, y + 0.008, z], { rz: 0.4, b: 0 }); };
+const lamp = (k: Kit, x: number, y: number, z: number) => k.cyl(0.02, 0.018, 0.03, GUN, [x, y, z], { rz: H, seg: 8 }).cyl(0.016, 0.016, 0.004, LAMP, [x + 0.016, y, z], { rz: H, seg: 8 });
+const whip = (k: Kit, x: number, y: number, z: number, h: number) => k.rod([x, y, z], [x, y + 0.03, z], 0.01, GUN).rod([x, y + 0.03, z], [x - h * 0.12, y + h, z], 0.0035, GUN, 0.002);
+/** reactief pantser: rijtjes blokken */
+const bricks = (k: Kit, n: number, m: number, s: V3, p: V3, gap: number, c: Mat, o: Opt = {}) => {
+  const g = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0));
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+    const v = new THREE.Vector3((i - (n - 1) / 2) * (s[0] + gap), 0, (j - (m - 1) / 2) * (s[2] + gap)).applyMatrix4(g);
+    k.box(s, c, [p[0] + v.x, p[1] + v.y, p[2] + v.z], { ...o, b: 0.005 });
+  }
+};
+/** staven- of gaaswerk als pantser */
+const slat = (k: Kit, x0: number, x1: number, y0: number, y1: number, z: number, n: number, m: Mat = GUN) => {
+  for (let i = 0; i < n; i++) k.rod([x0, y0 + ((y1 - y0) * i) / (n - 1), z], [x1, y0 + ((y1 - y0) * i) / (n - 1), z], 0.006, m);
+  for (let i = 0; i <= 4; i++) k.rod([x0 + ((x1 - x0) * i) / 4, y0, z], [x0 + ((x1 - x0) * i) / 4, y1, z], 0.005, m);
+};
 
-/** Eenheden kijken langs +X. */
-export function unitModel(t: UnitType, f: Faction): Part[] {
-  const [a, b, c] = LOOK.hull[f];
-  const k = new Kit();
-  const tracks = (len: number, w: number) => {
-    for (const z of [-w, w]) {
-      k.box([len, 0.2, 0.2], TIRE, [0, 0.13, z]);
-      k.box([len * 0.82, 0.08, 0.21], DARK, [0, 0.26, z]);
-    }
-  };
-  const wheels = (x: number, z: number, r: number) => {
-    for (const sx of [-x, x]) for (const sz of [-z, z]) k.cyl(r, r, 0.14, TIRE, [sx, r, sz], { rx: H }, 9);
-  };
+function soldier(t: UnitType, f: Faction): Part[] {
+  const L = LOOKS[f];
+  const K = f === 'keer';
+  const cl = L.cloth, web = L.web;
+  const leg = (m: Motion, z: number, kn: number): Part => part(new Kit(1)
+    .rod([0, 0.0, 0], [kn, -0.19, z * 0.25], 0.044, cl, 0.032).rod([kn, -0.19, z * 0.25], [kn - 0.035, -0.36, z * 0.25], 0.031, cl, 0.024)
+    .box([0.03, 0.05, 0.05], web, [kn + 0.022, -0.19, z * 0.25], { b: 0.01 }).box([0.1, 0.045, 0.045], RUB, [kn - 0.02, -0.385, z * 0.25], { b: 0.012 }).box([0.045, 0.07, 0.03], web, [0, -0.09, z * 0.85], { b: 0.008 }), m, [0, 0.41, z]);
+  const q = new Kit(1);
+  q.box([0.11, 0.09, 0.145], cl, [0, 0.425, 0], { b: 0.025 }).box([0.115, 0.17, 0.16], cl, [0.0, 0.545, 0], { b: 0.035, kz: 1.12 });
+  // vest met tassen, koppel, rugzak
+  q.box([0.138, 0.145, 0.165], L.team, [0.002, 0.56, 0], { b: 0.03 }).box([0.13, 0.03, 0.16], web, [0, 0.455, 0], { b: 0.008 });
+  for (const z of [-0.05, 0, 0.05]) q.box([0.026, 0.055, 0.038], web, [0.078, 0.525, z], { b: 0.006 });
+  q.box([0.075, 0.19, 0.13], K ? web : cl, [-0.1, 0.56, 0], { b: 0.022 }).cyl(0.026, 0.026, 0.15, L.tarp, [-0.105, 0.675, 0], { rx: H, seg: 8 }).box([0.03, 0.05, 0.05], web, [-0.05, 0.43, 0.09], { b: 0.01 });
+  q.box([0.03, 0.045, 0.02], MARK, [0.0, 0.59, 0.107], { b: 0.004 });
+  // hoofd
+  q.rod([0, 0.64, 0], [0.004, 0.68, 0], 0.03, SKIN).ball(0.043, SKIN, [0.012, 0.712, 0], 1).lathe([[0.06, -0.012], [0.062, 0.006], [0.056, 0.03], [0.036, 0.052], [0, 0.058]], L.b, [0.002, 0.722, 0], { seg: 12 }).box([0.02, 0.022, 0.075], GLASS, [0.05, 0.722, 0], { b: 0.006 });
+  if (!K) q.box([0.055, 0.045, 0.07], L.tarp, [0.03, 0.685, 0], { b: 0.016 });
+  const arm = (a: V3, b: V3, c: V3) => q.ball(0.036, cl, a, 1).rod(a, b, 0.032, cl, 0.026).rod(b, c, 0.026, cl, 0.019).ball(0.021, RUB, c, 1);
+  if (t === 'rifle') {
+    arm([0, 0.61, 0.095], [0.02, 0.5, 0.135], [0.11, 0.505, 0.06]);
+    arm([0, 0.61, -0.095], [0.1, 0.5, -0.1], [0.235, 0.535, 0.03]);
+    q.box([0.11, 0.034, 0.02], GUN, [-0.005, 0.548, 0.062], { b: 0.004, rz: 0.12 }).box([0.15, 0.04, 0.024], GUN, [0.12, 0.555, 0.052], { b: 0.004 }).box([0.03, 0.065, 0.018], GUN, [0.135, 0.51, 0.052], { rz: 0.25, b: 0 }).rod([0.19, 0.56, 0.05], [0.4, 0.565, 0.045], 0.0085, GUN).box([0.12, 0.026, 0.026], L.b, [0.24, 0.557, 0.049], { b: 0.004 }).rod([0.09, 0.59, 0.052], [0.16, 0.59, 0.051], 0.011, GUN);
+  } else if (t === 'rocket') {
+    arm([0, 0.61, 0.095], [0.06, 0.54, 0.16], [0.09, 0.64, 0.125]);
+    arm([0, 0.61, -0.095], [0.13, 0.55, -0.08], [0.2, 0.655, 0.07]);
+    q.rod([-0.3, 0.7, 0.115], [0.34, 0.7, 0.115], 0.032, L.b).rod([-0.34, 0.7, 0.115], [-0.29, 0.7, 0.115], 0.046, GUN, 0.034).rod([0.3, 0.7, 0.115], [0.36, 0.7, 0.115], 0.04, GUN).rod([0.35, 0.7, 0.115], [0.43, 0.7, 0.115], 0.03, L.c, 0.006).box([0.075, 0.05, 0.03], GUN, [0.08, 0.735, 0.075], { b: 0.004 }).box([0.02, 0.07, 0.02], GUN, [0.1, 0.655, 0.115], { b: 0 }).cyl(0.034, 0.034, 0.03, MARK, [-0.12, 0.7, 0.115], { rz: H, seg: 9 });
+    for (const z of [-0.035, 0.035]) q.rod([-0.16, 0.47, z], [-0.17, 0.79, z], 0.02, L.c, 0.014);
+  } else if (t === 'mortar') {
+    arm([0, 0.61, 0.095], [0.1, 0.53, 0.12], [0.2, 0.59, 0.045]);
+    arm([0, 0.61, -0.095], [0.1, 0.5, -0.11], [0.2, 0.45, -0.04]);
+    q.rod([0.17, 0.06, 0], [0.4, 0.62, 0], 0.036, GUN, 0.033).rod([0.385, 0.585, 0], [0.4, 0.62, 0], 0.041, GUN).rod([0.401, 0.622, 0], [0.402, 0.624, 0], 0.026, RUB).cyl(0.085, 0.09, 0.022, L.b, [0.155, 0.03, 0], { seg: 14 });
+    q.both(0.12, (z) => q.rod([0.34, 0.46, 0], [0.47, 0.0, z], 0.011, STEEL)).rod([0.42, 0.18, -0.075], [0.42, 0.18, 0.075], 0.007, STEEL).box([0.05, 0.05, 0.03], GUN, [0.31, 0.45, 0.05], { b: 0.004 }).box([0.14, 0.08, 0.1], WOOD, [0.08, 0.04, 0.2], { b: 0.006 });
+  } else {
+    arm([0, 0.61, 0.095], [0.05, 0.5, 0.13], [0.16, 0.48, 0.08]);
+    arm([0, 0.61, -0.095], [0.08, 0.48, -0.11], [0.17, 0.44, -0.05]);
+    q.box([0.09, 0.22, 0.17], mat('#c9c8bf', 0.8, 0, 0, { wear: 0.4 }), [-0.13, 0.565, 0], { b: 0.018 }).box([0.006, 0.1, 0.032], mat('#8f2a22', 0.8, 0, 0, { p: 0 }), [-0.178, 0.575, 0], { b: 0 }).box([0.006, 0.032, 0.1], mat('#8f2a22', 0.8, 0, 0, { p: 0 }), [-0.178, 0.575, 0], { b: 0 });
+    q.box([0.1, 0.06, 0.16], WARN, [0.17, 0.42, 0.01], { b: 0.01 }).rod([0.17, 0.46, 0.07], [0.3, 0.5, 0.07], 0.012, STEEL).ball(0.014, LAMP, [0.31, 0.505, 0.07], 1).box([0.02, 0.075, 0.03], mat('#d8d7cf', 0.8, 0, 4), [0, 0.6, -0.11], { b: 0.004 });
+  }
+  return [part(q), leg('legA', 0.05, 0.03), leg('legB', -0.05, 0.015)];
+}
+
+function buildUnit(t: UnitType, f: Faction): Part[] {
+  const L = LOOKS[f];
+  const { a, b, team } = L;
+  const K = f === 'keer';
+  const k = new Kit(0.34);
+  k.hull = a;
+  const g = new Kit(0.34);
+  const side = (z: number) => Math.sign(z);
   switch (t) {
-    case 'rifle':
-    case 'mortar':
-    case 'medic':
-    case 'rocket': {
-      k.box([0.12, 0.26, 0.09], b, [0.02, 0.13, -0.07]).box([0.12, 0.26, 0.09], b, [-0.03, 0.13, 0.07]);
-      k.wedge([0.2, 0.27, 0.28], 0.85, TEAM, [0, 0.38, 0]);
-      k.box([0.1, 0.2, 0.18], a, [-0.13, 0.4, 0]);
-      k.ball(0.095, '#d6a884', [0.01, 0.58, 0]);
-      k.dome(0.115, c, [0, 0.59, 0]);
-      if (t === 'rifle') k.box([0.42, 0.05, 0.05], DARK, [0.16, 0.41, 0.09]);
-      else if (t === 'mortar') k.cyl(0.075, 0.09, 0.5, DARK, [0.22, 0.4, 0.02], { rz: -0.6 }, 8).box([0.04, 0.34, 0.04], b, [0.34, 0.17, 0.09]).box([0.04, 0.34, 0.04], b, [0.34, 0.17, -0.07]);
-      else if (t === 'medic') k.box([0.2, 0.32, 0.3], '#e6ebe8', [-0.2, 0.42, 0]).box([0.02, 0.2, 0.07], GLOW, [-0.31, 0.42, 0]).box([0.02, 0.07, 0.2], GLOW, [-0.31, 0.42, 0]).cyl(0.02, 0.02, 0.34, DARK, [0.2, 0.36, 0.12], { rz: H }, 5).ball(0.05, GLOW, [0.38, 0.36, 0.12]);
-      else k.cyl(0.06, 0.06, 0.62, DARK, [0.06, 0.54, 0.16], { rz: H }, 8).cyl(0.03, 0.065, 0.12, '#d9822b', [0.42, 0.54, 0.16], { rz: -H }, 8);
-      return [still(k)];
-    }
+    case 'rifle': case 'mortar': case 'medic': case 'rocket': return soldier(t, f);
     case 'buggy': {
-      wheels(0.32, 0.27, 0.15);
-      k.wedge([0.9, 0.17, 0.42], 0.85, a, [0, 0.27, 0]);
-      k.box([0.3, 0.05, 0.43], TEAM, [0.27, 0.37, 0]);
-      k.box([0.05, 0.22, 0.4], b, [-0.15, 0.45, 0]).box([0.3, 0.04, 0.4], b, [-0.02, 0.56, 0]);
-      if (f === 'rider') k.box([0.26, 0.24, 0.02], TEAM, [-0.4, 0.55, 0], { rz: 0.4 });
-      else k.box([0.12, 0.2, 0.46], c, [0.45, 0.24, 0]);
-      const g = new Kit().cyl(0.07, 0.09, 0.1, DARK, [0, 0, 0]).box([0.42, 0.06, 0.06], DARK, [0.18, 0.05, 0.04]).box([0.42, 0.06, 0.06], DARK, [0.18, 0.05, -0.04]);
-      return [still(k), aim(g, [-0.02, 0.62, 0])];
+      // open terreinwagen (Stormruiters) of licht pantser (Keerders)
+      k.four(0.36, 0.25, (x, z) => { wheel(k, 0.125, 0.1, x, z, b); });
+      if (K) {
+        k.prism([[-0.54, 0.2], [-0.56, 0.36], [-0.5, 0.4], [0.2, 0.4], [0.5, 0.33], [0.56, 0.22], [0.44, 0.15], [-0.46, 0.15]], 0.42, a, [0, 0, 0], { b: 0.016 });
+        k.prism([[-0.34, 0.39], [-0.28, 0.54], [0.06, 0.54], [0.22, 0.39]], 0.38, a, [0, 0, 0], { b: 0.014, kz: 0.84 }).box([0.006, 0.075, 0.13], GLASS, [0.146, 0.475, 0.08], { rz: 0.82, b: 0 }).box([0.006, 0.075, 0.13], GLASS, [0.146, 0.475, -0.08], { rz: 0.82, b: 0 });
+        k.both(0.186, (z) => { k.box([0.12, 0.07, 0.006], GLASS, [-0.04, 0.47, z * 0.965], { rx: -side(z) * 0.2, b: 0 }).box([0.1, 0.07, 0.006], GLASS, [-0.2, 0.47, z * 0.965], { rx: -side(z) * 0.2, b: 0 }).box([0.24, 0.1, 0.012], b, [0.0, 0.29, side(z) * 0.214], { b: 0.004 }); });
+        k.box([0.2, 0.05, 0.3], L.tarp, [-0.44, 0.42, 0], { b: 0.02 }).box([0.24, 0.008, 0.12], team, [0.36, 0.374, 0], { rz: -0.23, b: 0 });
+      } else {
+        k.box([0.98, 0.07, 0.34], b, [0, 0.21, 0]).prism([[0.12, 0.22], [0.14, 0.35], [0.3, 0.35], [0.54, 0.29], [0.56, 0.2]], 0.36, a, [0, 0, 0], { b: 0.016 }).box([0.44, 0.09, 0.4], a, [-0.28, 0.27, 0], { b: 0.012 });
+        k.both(0.16, (z) => { k.rod([-0.42, 0.28, z], [-0.38, 0.57, z], 0.012, GUN).rod([-0.38, 0.57, z], [-0.02, 0.57, z], 0.012, GUN).rod([-0.02, 0.57, z], [0.16, 0.34, z], 0.012, GUN).rod([-0.16, 0.28, z], [-0.14, 0.57, z], 0.011, GUN).box([0.09, 0.05, 0.1], L.web, [-0.08, 0.31, z * 0.55], { b: 0.012 }).box([0.03, 0.13, 0.1], L.web, [-0.125, 0.37, z * 0.55], { b: 0.012 }); });
+        k.rod([-0.38, 0.57, -0.16], [-0.38, 0.57, 0.16], 0.012, GUN).rod([-0.02, 0.57, -0.16], [-0.02, 0.57, 0.16], 0.012, GUN).box([0.24, 0.012, 0.3], team, [-0.2, 0.585, 0], { b: 0.004 });
+        roll(k, -0.44, 0.35, 0, 0.3, L.tarp); can(k, -0.52, 0.28, 0.1, WARN); can(k, -0.52, 0.28, 0.03, L.b); can(k, -0.52, 0.28, -0.04, L.b);
+      }
+      k.four(0.36, 0.25, (x, z) => { k.box([0.3, 0.012, 0.13], K ? b : a, [x, 0.275, z], { b: 0.004 }).box([0.012, 0.05, 0.12], RUB, [x - 0.16, 0.25, z], { b: 0 }); });
+      k.box([0.03, 0.05, 0.42], GUN, [0.58, 0.2, 0]).both(0.15, (z) => { lamp(k, 0.565, 0.265, z); k.box([0.006, 0.02, 0.035], RED, [K ? -0.565 : -0.51, 0.27, z], { b: 0 }); });
+      k.cyl(0.115, 0.115, 0.07, RUB, [K ? -0.6 : 0.36, K ? 0.3 : 0.345, 0], K ? { rz: H, seg: 14 } : { rz: 0.15, seg: 14 }); whip(k, -0.45, 0.4, 0.17, 0.42); whip(k, -0.45, 0.4, -0.17, 0.3);
+      g.cyl(0.05, 0.055, 0.03, GUN, [0, 0, 0]).box([0.13, 0.05, 0.05], GUN, [0.03, 0.05, 0], { b: 0.006 }).rod([0.08, 0.055, 0], [0.4, 0.055, 0], 0.0115, GUN).rod([0.33, 0.055, 0], [0.42, 0.055, 0], 0.017, GUN).box([0.05, 0.05, 0.045], L.web, [0.02, 0.05, 0.05], { b: 0.004 });
+      g.both(0.07, (z) => g.box([0.008, 0.12, 0.09], a, [0.12, 0.065, z], { ry: side(z) * 0.3, b: 0.003 }));
+      return [part(k), part(g, 'aim', [-0.12, K ? 0.56 : 0.6, 0])];
     }
     case 'bike': {
-      for (const x of [-0.36, 0.38]) k.cyl(0.19, 0.19, 0.11, TIRE, [x, 0.19, 0], { rx: H }, 10);
-      k.wedge([0.72, 0.18, 0.2], 0.7, a, [0, 0.36, 0]).box([0.26, 0.16, 0.24], TEAM, [0.28, 0.46, 0], { rz: -0.4 }).wedge([0.17, 0.26, 0.22], 0.8, b, [-0.12, 0.56, 0], { rz: -0.35 }).ball(0.1, DARK, [-0.02, 0.76, 0]);
-      const g = new Kit();
-      for (const z of [-0.2, 0.2]) g.box([0.44, 0.12, 0.12], DARK, [0, 0, z]).box([0.06, 0.08, 0.08], '#d9822b', [0.24, 0, z]);
-      return [still(k), aim(g, [-0.06, 0.42, 0])];
-    }
-    case 'titan': {
-      for (const z of [-0.5, 0.5]) k.box([1.6, 0.34, 0.3], TIRE, [0, 0.2, z]).box([1.35, 0.1, 0.34], b, [0, 0.42, z]);
-      k.wedge([1.45, 0.36, 0.8], 0.86, a, [0, 0.5, 0]).box([0.5, 0.05, 1.1], TEAM, [0.4, 0.5, 0]).box([0.3, 0.2, 0.7], c, [-0.6, 0.66, 0]);
-      const g = new Kit().wedge([0.85, 0.34, 0.72], 0.78, TEAM, [0, 0.14, 0]).cyl(0.13, 0.15, 0.12, c, [-0.15, 0.36, 0.14]);
-      for (const z of [-0.14, 0.14]) g.box([0.95, 0.11, 0.11], DARK, [0.75, 0.14, z]).box([0.18, 0.16, 0.16], b, [1.2, 0.14, z]);
-      return [still(k), aim(g, [-0.05, 0.7, 0])];
-    }
-    case 'tempest': {
-      wheels(0.42, 0.36, 0.19);
-      k.cyl(0.19, 0.19, 0.14, TIRE, [0, 0.19, 0.36], { rx: H }, 9).cyl(0.19, 0.19, 0.14, TIRE, [0, 0.19, -0.36], { rx: H }, 9);
-      k.wedge([1.2, 0.24, 0.6], 0.8, a, [0, 0.4, 0]).box([0.3, 0.18, 0.46], TEAM, [0.42, 0.56, 0]).box([0.4, 0.34, 0.03], TEAM, [-0.55, 0.72, 0], { rz: 0.45 });
-      const g = new Kit().cyl(0.07, 0.16, 0.6, DARK, [0, 0.25, 0], {}, 8);
-      for (let i = 0; i < 3; i++) g.ring(0.2 - i * 0.035, 0.03, c, [0, 0.12 + i * 0.16, 0], { rx: H });
-      g.ball(0.14, GLOW, [0, 0.62, 0]).box([0.4, 0.05, 0.05], DARK, [0.2, 0.62, 0]);
-      return [still(k), aim(g, [-0.12, 0.52, 0])];
+      wheel(k, 0.15, 0.085, -0.31, 0, GUN); wheel(k, 0.15, 0.07, 0.34, 0, GUN);
+      k.box([0.2, 0.12, 0.1], GUN, [0.0, 0.2, 0], { b: 0.015 }).prism([[-0.1, 0.28], [-0.04, 0.37], [0.12, 0.38], [0.2, 0.3], [0.1, 0.25]], 0.11, team, [0, 0, 0], { b: 0.025 }).box([0.24, 0.035, 0.1], L.web, [-0.18, 0.325, 0], { rz: -0.08, b: 0.012 }).rod([-0.31, 0.15, 0.055], [-0.05, 0.2, 0.05], 0.013, STEEL).rod([-0.31, 0.15, -0.055], [-0.05, 0.2, -0.05], 0.013, STEEL);
+      k.both(0.045, (z) => { k.rod([0.34, 0.15, z], [0.22, 0.42, z], 0.011, STEEL).rod([0.21, 0.43, z * 0.6], [0.17, 0.46, z * 3.4], 0.008, GUN).rod([0.02, 0.16, z], [-0.4, 0.2, z * 1.9], 0.015, STEEL, 0.02); });
+      k.box([0.13, 0.012, 0.085], a, [0.35, 0.315, 0], { rz: -0.15, b: 0 }).box([0.14, 0.012, 0.09], a, [-0.35, 0.315, 0], { rz: 0.15, b: 0 }); lamp(k, 0.27, 0.4, 0);
+      // rijder
+      const cl = L.cloth;
+      k.box([0.11, 0.1, 0.13], cl, [-0.13, 0.385, 0], { b: 0.025 }).box([0.115, 0.2, 0.16], L.web, [-0.075, 0.51, 0], { rz: -0.42, b: 0.03 }).ball(0.052, L.b, [0.005, 0.66, 0], 2).box([0.03, 0.03, 0.075], GLASS, [0.045, 0.655, 0], { b: 0.01 }).box([0.06, 0.13, 0.11], L.tarp, [-0.15, 0.55, 0], { rz: -0.42, b: 0.02 }).box([0.03, 0.035, 0.012], MARK, [-0.05, 0.56, 0.084], { b: 0 });
+      k.both(0.085, (z) => { k.rod([-0.03, 0.58, z], [0.06, 0.48, z * 1.55], 0.028, cl, 0.022).rod([0.06, 0.48, z * 1.55], [0.17, 0.465, z * 1.6], 0.021, cl, 0.017).rod([-0.12, 0.37, z * 0.6], [0.06, 0.32, z * 1.05], 0.038, cl, 0.03).rod([0.06, 0.32, z * 1.05], [0.0, 0.15, z * 1.1], 0.028, cl, 0.022).box([0.085, 0.035, 0.04], RUB, [0.02, 0.135, z * 1.1], { b: 0.008 }); });
+      g.both(0.15, (z) => { g.rod([-0.17, 0, z], [0.17, 0, z], 0.034, b).rod([0.16, 0, z], [0.2, 0, z], 0.025, L.c, 0.008).box([0.05, 0.02, 0.06], GUN, [0, 0, z * 0.72], { b: 0 }).cyl(0.035, 0.035, 0.03, MARK, [-0.09, 0, z], { rz: H, seg: 9 }); });
+      return [part(k), part(g, 'aim', [-0.26, 0.38, 0])];
     }
     case 'tank': {
-      tracks(1.12, 0.33);
-      k.wedge([1.05, 0.24, 0.56], 0.86, a, [0, 0.33, 0]);
-      k.box([0.24, 0.06, 0.5], b, [-0.36, 0.47, 0]);
-      k.box([0.34, 0.03, 0.78], TEAM, [0.24, 0.35, 0]);
-      const g = new Kit();
-      if (f === 'keer') g.wedge([0.52, 0.22, 0.44], 0.78, TEAM, [0, 0.08, 0]).box([0.66, 0.08, 0.08], DARK, [0.52, 0.08, 0]).box([0.13, 0.13, 0.13], b, [0.86, 0.08, 0]).cyl(0.08, 0.09, 0.07, c, [-0.08, 0.22, 0.08]);
-      else g.cyl(0.2, 0.29, 0.2, TEAM, [0, 0.07, 0], {}, 7).box([0.74, 0.06, 0.06], DARK, [0.5, 0.08, 0]).box([0.3, 0.2, 0.02], c, [-0.3, 0.22, 0], { rz: 0.5 });
-      return [still(k), aim(g, [-0.04, 0.48, 0])];
+      k.both(0.29, (z) => {
+        const s = side(z);
+        track(k, 1.34, 0.23, 0.16, z, 7);
+        // zijschorten in segmenten
+        for (let i = 0; i < 6; i++) k.box([0.186, i > 3 && !K ? 0.08 : 0.115, 0.014], i === 5 ? team : a, [-0.5 + i * 0.192, 0.222, z + s * 0.09], { b: 0.004 });
+        k.box([1.3, 0.016, 0.19], a, [-0.01, 0.283, z], { b: 0.004 }).box([0.24, 0.05, 0.11], b, [-0.36, 0.312, z + s * 0.02], { b: 0.008 }).box([0.2, 0.04, 0.09], a, [-0.1, 0.308, z + s * 0.03], { b: 0.008 });
+        k.rod([0.1, 0.302, z + s * 0.05], [0.36, 0.302, z + s * 0.05], 0.008, WOOD).box([0.05, 0.02, 0.04], GUN, [0.38, 0.302, z + s * 0.05], { b: 0 }); lamp(k, 0.6, 0.3, z * 0.92); k.box([0.008, 0.02, 0.05], RED, [-0.67, 0.27, z], { b: 0 }).box([0.02, 0.07, 0.15], RUB, [0.68, 0.24, z], { b: 0 }).box([0.02, 0.07, 0.15], RUB, [-0.68, 0.23, z], { b: 0 });
+      });
+      k.prism([[-0.64, 0.14], [-0.68, 0.3], [-0.6, 0.335], [0.24, 0.335], [0.68, 0.22], [0.56, 0.08], [-0.54, 0.08]], 0.44, a, [0, 0, 0], { b: 0.012 });
+      grille(k, -0.46, 0.34, 0.1, 0.22, 0.16, 7); grille(k, -0.46, 0.34, -0.1, 0.22, 0.16, 7); k.box([0.06, 0.03, 0.36], GUN, [-0.68, 0.24, 0], { b: 0.008 });
+      hatch(k, 0.3, 0.33, 0.1, a, 0.055); k.both(0.17, (z) => k.ring(0.022, 0.007, GUN, [0.655, 0.19, z], { ry: H, seg: 8 })).rod([-0.2, 0.347, 0.19], [0.18, 0.347, 0.2], 0.008, STEEL);
+      bricks(k, 2, 5, [0.09, 0.03, 0.07], [0.47, 0.295, 0], 0.012, K ? b : a, { rz: -0.253 });
+      if (K) {
+        // lage, hoekige toren
+        g.cyl(0.21, 0.22, 0.03, GUN, [0, 0.005, 0]).prism([[-0.4, 0.03], [-0.42, 0.13], [-0.3, 0.165], [0.12, 0.165], [0.34, 0.09], [0.28, 0.025]], 0.46, team, [0, 0, 0], { b: 0.012, kz: 0.78 });
+        g.both(0.18, (z) => { const s = side(z); g.prism([[-0.02, 0.03], [0.02, 0.15], [0.16, 0.14], [0.4, 0.07], [0.32, 0.025]], 0.13, a, [0, 0, z], { b: 0.01, ry: -s * 0.16 }); smoke(g, -0.12, 0.11, z * 1.27, s); g.box([0.2, 0.06, 0.03], b, [-0.27, 0.08, z * 1.28], { b: 0.006 }); });
+        slat(g, -0.58, -0.42, 0.05, 0.14, 0.19, 3); slat(g, -0.58, -0.42, 0.05, 0.14, -0.19, 3); g.box([0.16, 0.012, 0.38], GUN, [-0.5, 0.045, 0], { b: 0 }).box([0.12, 0.07, 0.15], L.tarp, [-0.5, 0.085, 0.09], { b: 0.02 }); roll(g, -0.5, 0.09, -0.08, 0.17, L.web); can(g, -0.57, 0.09, 0.15, b);
+      } else {
+        // gegoten toren met staafpantser en spoelkanon
+        g.cyl(0.2, 0.21, 0.03, GUN, [0, 0.005, 0]).lathe([[0, 0.02], [0.24, 0.02], [0.262, 0.055], [0.225, 0.115], [0.14, 0.155], [0, 0.162]], team, [0, 0, 0], { seg: 22 });
+        for (let i = 0; i < 9; i++) { const q = -1.2 + i * 0.3; if (Math.abs(q) > 0.16) g.box([0.045, 0.05, 0.07], a, [Math.cos(q) * 0.265, 0.085, Math.sin(q) * 0.265], { ry: -q, rz: 0.5, b: 0.006 }); }
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 9; j++) { const q = 1.75 + j * 0.31, r = 0.33; g.rod([Math.cos(q) * r, 0.03 + i * 0.045, Math.sin(q) * r], [Math.cos(q + 0.31) * r, 0.03 + i * 0.045, Math.sin(q + 0.31) * r], 0.006, GUN); }
+        roll(g, -0.28, 0.08, 0, 0.2, L.tarp); g.box([0.09, 0.05, 0.09], L.web, [-0.2, 0.155, -0.12], { b: 0.012 }); smoke(g, 0.06, 0.12, 0.2, 1); smoke(g, 0.06, 0.12, -0.2, -1);
+      }
+      g.box([0.09, 0.085, 0.13], b, [K ? 0.33 : 0.25, 0.09, 0], { b: 0.014 }); barrel(g, 0.34, 0.09, 0, 0.72, 0.021, K ? b : a);
+      if (!K) for (let i = 0; i < 6; i++) g.ring(0.026, 0.006, COP, [0.46 + i * 0.028, 0.09, 0], { ry: H, seg: 10 });
+      hatch(g, -0.1, 0.17, 0.1, a, 0.06); hatch(g, -0.08, 0.168, -0.1, b, 0.05); mg(g, -0.04, 0.215, 0.1); g.box([0.05, 0.05, 0.05], b, [0.09, 0.185, 0.09], { b: 0.006 }).box([0.006, 0.028, 0.03], GLASS, [0.117, 0.19, 0.09], { b: 0 }).box([0.13, 0.004, 0.07], MARK, [-0.24, 0.158, 0], { b: 0 }); whip(g, -0.34, 0.14, -0.14, 0.5); whip(g, -0.34, 0.14, 0.15, 0.36);
+      return [part(k), part(g, 'aim', [-0.05, 0.335, 0])];
+    }
+    case 'titan': {
+      k.both(0.46, (z) => {
+        const s = side(z);
+        track(k, 1.98, 0.36, 0.26, z, 8);
+        for (let i = 0; i < 8; i++) k.box([0.222, 0.2, 0.024], i === 1 || i === 6 ? team : a, [-0.8 + i * 0.228, 0.34, z + s * 0.15], { b: 0.006 });
+        k.box([1.9, 0.02, 0.32], a, [0, 0.45, z], { b: 0.005 }).box([0.34, 0.08, 0.18], b, [-0.5, 0.5, z], { b: 0.01 }).box([0.26, 0.06, 0.16], a, [-0.14, 0.49, z + s * 0.03], { b: 0.01 }); can(k, 0.1, 0.5, z + s * 0.08, b); can(k, 0.15, 0.5, z + s * 0.08, b);
+        k.rod([0.24, 0.475, z + s * 0.08], [0.6, 0.475, z + s * 0.08], 0.01, WOOD); lamp(k, 0.93, 0.47, z); k.box([0.02, 0.1, 0.24], RUB, [1.0, 0.38, z], { b: 0 }).box([0.008, 0.024, 0.07], RED, [-0.97, 0.42, z], { b: 0 });
+        k.cyl(0.04, 0.045, 0.3, RUST, [-0.88, 0.56, z * 0.6], { rz: H, seg: 9 });
+      });
+      k.prism([[-0.92, 0.22], [-0.98, 0.46], [-0.86, 0.54], [0.4, 0.54], [1.0, 0.36], [0.84, 0.13], [-0.8, 0.13]], 0.7, a, [0, 0, 0], { b: 0.016 });
+      for (const z of [-0.17, 0.17]) grille(k, -0.66, 0.546, z, 0.32, 0.28, 9);
+      bricks(k, 4, 7, [0.1, 0.045, 0.08], [0.69, 0.475, 0], 0.012, b, { rz: -0.29 }); hatch(k, 0.4, 0.54, 0.2, a, 0.07);
+      k.box([0.04, 0.05, 0.62], GUN, [1.0, 0.26, 0]).both(0.26, (z) => k.ring(0.03, 0.01, GUN, [1.02, 0.22, z], { ry: H, seg: 8 })).rod([-0.4, 0.556, 0.31], [0.3, 0.556, 0.32], 0.011, STEEL);
+      g.cyl(0.34, 0.36, 0.05, GUN, [0, 0, 0]).prism([[-0.58, 0.05], [-0.62, 0.22], [-0.46, 0.29], [0.14, 0.29], [0.5, 0.17], [0.42, 0.04]], 0.74, team, [0, 0, 0], { b: 0.018, kz: 0.8 });
+      g.both(0.33, (z) => { const s = side(z); g.prism([[-0.06, 0.05], [0, 0.26], [0.22, 0.24], [0.6, 0.12], [0.46, 0.04]], 0.17, a, [0, 0, z], { b: 0.014, ry: -s * 0.14 }); smoke(g, -0.2, 0.2, z * 1.12, s); smoke(g, -0.2, 0.15, z * 1.17, s); g.box([0.34, 0.1, 0.05], a, [-0.36, 0.14, z * 1.15], { b: 0.01 }); });
+      bricks(g, 3, 4, [0.09, 0.03, 0.12], [-0.02, 0.3, 0], 0.014, a);
+      g.both(0.105, (z) => { g.box([0.14, 0.14, 0.16], b, [0.46, 0.15, z], { b: 0.018 }); barrel(g, 0.5, 0.15, z, 0.98, 0.034, b); });
+      slat(g, -0.82, -0.62, 0.06, 0.22, 0.3, 4); slat(g, -0.82, -0.62, 0.06, 0.22, -0.3, 4); g.box([0.2, 0.014, 0.6], GUN, [-0.72, 0.05, 0], { b: 0 }).box([0.15, 0.1, 0.24], L.tarp, [-0.72, 0.11, 0.14], { b: 0.03 }); roll(g, -0.72, 0.1, -0.13, 0.26, L.web, 'z', 0.04); roll(g, -0.72, 0.17, -0.12, 0.24, L.tarp, 'z', 0.035);
+      hatch(g, -0.22, 0.3, 0.18, a, 0.085); hatch(g, -0.22, 0.298, -0.18, a, 0.075); mg(g, -0.12, 0.36, 0.18, 0.28); g.box([0.08, 0.09, 0.08], b, [0.14, 0.33, -0.16], { b: 0.01 }).box([0.006, 0.05, 0.05], GLASS, [0.182, 0.34, -0.16], { b: 0 }).box([0.2, 0.004, 0.12], MARK, [-0.44, 0.288, 0], { b: 0 }); whip(g, -0.5, 0.26, -0.24, 0.7); whip(g, -0.5, 0.26, 0.24, 0.5);
+      return [part(k), part(g, 'aim', [-0.04, 0.55, 0])];
+    }
+    case 'tempest': {
+      for (const x of [-0.5, -0.17, 0.17, 0.5]) k.both(0.28, (z) => wheel(k, 0.145, 0.12, x, z, b));
+      k.prism([[-0.7, 0.22], [-0.74, 0.38], [-0.66, 0.42], [0.4, 0.42], [0.74, 0.33], [0.72, 0.2], [0.6, 0.15], [-0.62, 0.15]], 0.48, a, [0, 0, 0], { b: 0.014 }).prism([[0.34, 0.41], [0.38, 0.54], [0.52, 0.54], [0.7, 0.35]], 0.42, a, [0, 0, 0], { b: 0.012, kz: 0.88 });
+      k.both(0.1, (z) => k.box([0.006, 0.09, 0.15], GLASS, [0.622, 0.46, z], { rz: 0.76, b: 0 })).both(0.225, (z) => { const s = side(z); k.box([0.1, 0.08, 0.006], GLASS, [0.47, 0.475, z * 0.93], { rx: -s * 0.18, b: 0 }).box([1.36, 0.014, 0.13], b, [0, 0.335, s * 0.28], { b: 0.004 }).box([0.3, 0.09, 0.05], a, [-0.1, 0.38, s * 0.26], { b: 0.01 }).box([0.18, 0.08, 0.05], team, [0.18, 0.375, s * 0.26], { b: 0.01 }); lamp(k, 0.73, 0.27, z * 0.8); });
+      // condensatoren en kabels
+      for (let i = 0; i < 4; i++) k.both(0.1, (z) => { k.cyl(0.055, 0.055, 0.15, STEEL, [-0.64 + i * 0.12, 0.49, z], { seg: 12 }).cyl(0.03, 0.03, 0.02, COP, [-0.64 + i * 0.12, 0.575, z], { seg: 8 }); }).rod([-0.64 + i * 0.12, 0.59, -0.1], [-0.64 + i * 0.12, 0.59, 0.1], 0.008, RUB);
+      k.box([0.24, 0.006, 0.26], team, [0.2, 0.426, 0], { b: 0 }).box([0.04, 0.05, 0.44], GUN, [0.74, 0.19, 0]); whip(k, 0.32, 0.45, -0.2, 0.45);
+      g.cyl(0.14, 0.15, 0.04, GUN, [0, 0, 0]).cyl(0.05, 0.07, 0.42, b, [0, 0.2, 0], { seg: 12 });
+      for (let i = 0; i < 9; i++) g.ring(0.095 - i * 0.003, 0.0115, COP, [0, 0.06 + i * 0.034, 0], { rx: H, seg: 16 });
+      for (let i = 0; i < 4; i++) g.lathe([[0.03, -0.01], [0.075, -0.004], [0.075, 0.004], [0.03, 0.01]], mat('#5d4a40', 0.3, 0.05, 0, { wear: 0 }), [0, 0.38 + i * 0.026, 0], { seg: 12 });
+      g.lathe([[0, 0], [0.09, 0.005], [0.12, 0.03], [0.09, 0.06], [0, 0.065]], STEEL, [0, 0.47, 0], { seg: 18 }).ball(0.035, GLOW, [0, 0.555, 0], 2).both(0.05, (z) => g.rod([0.04, 0.5, z], [0.4, 0.52, z * 0.5], 0.012, STEEL, 0.004));
+      return [part(k), part(g, 'aim', [-0.02, 0.43, 0])];
     }
     case 'arty': {
-      tracks(1.15, 0.31);
-      k.wedge([1.1, 0.2, 0.5], 0.92, a, [0, 0.32, 0]).box([0.3, 0.24, 0.48], TEAM, [0.4, 0.5, 0]).box([0.02, 0.1, 0.36], '#9fd6e0', [0.555, 0.54, 0]);
-      const g = new Kit().box([0.3, 0.24, 0.3], b, [0, 0.05, 0]).cyl(0.06, 0.08, 1.25, DARK, [0.44, 0.42, 0], { rz: -H + 0.62 }).cyl(0.09, 0.09, 0.16, c, [0.9, 0.75, 0], { rz: -H + 0.62 });
-      return [still(k), aim(g, [-0.26, 0.5, 0])];
+      k.both(0.28, (z) => { const s = side(z); track(k, 1.38, 0.23, 0.16, z, 7); k.box([1.34, 0.016, 0.19], a, [0, 0.283, z], { b: 0.004 }).box([0.9, 0.05, 0.012], a, [0.05, 0.255, z + s * 0.088], { b: 0.003 }).box([0.26, 0.05, 0.12], b, [0.1, 0.31, z], { b: 0.008 }).rod([-0.66, 0.25, z * 0.9], [-0.88, 0.03, z], 0.018, GUN).box([0.05, 0.1, 0.14], GUN, [-0.9, 0.05, z], { rz: 0.4, b: 0.006 }); lamp(k, 0.69, 0.27, z * 0.9); });
+      k.prism([[-0.66, 0.13], [-0.68, 0.31], [0.28, 0.33], [0.7, 0.24], [0.6, 0.08], [-0.58, 0.08]], 0.42, a, [0, 0, 0], { b: 0.012 }).box([0.24, 0.16, 0.16], a, [0.38, 0.38, 0.12], { b: 0.014, k: 0.9 }).box([0.006, 0.05, 0.1], GLASS, [0.495, 0.41, 0.12], { rz: 0.1, b: 0 }).box([0.2, 0.006, 0.12], team, [0.38, 0.464, 0.12], { b: 0 }); grille(k, 0.38, 0.325, -0.11, 0.24, 0.17, 7);
+      whip(k, 0.3, 0.45, 0.17, 0.4);
+      const e = 0.62;
+      const at = (d: number, y = 0, z = 0): V3 => [Math.cos(e) * d - Math.sin(e) * y, 0.13 + Math.sin(e) * d + Math.cos(e) * y, z];
+      g.cyl(0.19, 0.2, 0.035, GUN, [0, -0.05, 0]).both(0.12, (z) => { g.prism([[-0.18, -0.04], [-0.17, 0.14], [-0.02, 0.2], [0.1, 0.1], [0.14, -0.04]], 0.035, a, [0, 0, z], { b: 0.007 }).rod([0.12, 0.0, z * 0.7], at(0.42, -0.02, z * 0.35), 0.015, STEEL).box([0.3, 0.2, 0.012], team, [-0.12, 0.08, z * 1.7], { b: 0.004 }); });
+      g.box([0.36, 0.11, 0.12], b, at(-0.1), { rz: e }).rod(at(0.02), at(1.26), 0.034, a, 0.026).rod(at(0.05, 0.055), at(0.52, 0.05), 0.02, STEEL).rod(at(0.05, -0.055), at(0.46, -0.05), 0.02, STEEL).rod(at(0.4), at(0.6), 0.046, a).rod(at(1.2), at(1.36), 0.042, GUN).box([0.05, 0.05, 0.1], GUN, at(1.28), { rz: e, b: 0.006 });
+      g.box([0.1, 0.012, 0.26], GUN, [-0.32, -0.02, 0], { b: 0 }).box([0.08, 0.08, 0.2], WOOD, [-0.32, 0.02, 0], { b: 0.008 });
+      if (!K) for (let i = 0; i < 5; i++) g.ring(0.036, 0.008, COP, at(0.7 + i * 0.045), { ry: H, rz: e, seg: 10 });
+      return [part(k), part(g, 'aim', [-0.24, 0.38, 0])];
     }
     case 'dome': {
-      tracks(1.05, 0.33);
-      k.wedge([1, 0.24, 0.58], 0.86, a, [0, 0.33, 0]).box([0.3, 0.04, 0.8], TEAM, [-0.3, 0.37, 0]);
-      k.dome(0.33, c, [0, 0.45, 0]).ring(0.35, 0.035, GLOW, [0, 0.47, 0], { rx: H }).cyl(0.02, 0.03, 0.36, DARK, [0, 0.9, 0]).ball(0.07, GLOW, [0, 1.1, 0]);
-      return [still(k)];
+      k.both(0.29, (z) => { const s = side(z); track(k, 1.3, 0.23, 0.16, z, 6); for (let i = 0; i < 5; i++) k.box([0.22, 0.11, 0.014], i === 4 ? team : a, [-0.45 + i * 0.226, 0.222, z + s * 0.09], { b: 0.004 }); k.box([1.26, 0.016, 0.19], a, [0, 0.283, z], { b: 0.004 }).box([0.22, 0.05, 0.12], b, [-0.42, 0.312, z], { b: 0.008 }); lamp(k, 0.6, 0.29, z * 0.9); });
+      k.prism([[-0.62, 0.14], [-0.66, 0.3], [-0.58, 0.36], [0.26, 0.36], [0.66, 0.22], [0.54, 0.08], [-0.52, 0.08]], 0.44, a, [0, 0, 0], { b: 0.012 }); hatch(k, 0.36, 0.33, 0.1, a, 0.055);
+      // radarkoepel met koelribben, generator en zendmast
+      k.cyl(0.235, 0.25, 0.06, b, [-0.12, 0.38, 0], { seg: 24 }).dome(0.2, mat('#b9b8ac', 0.7, 0, 0, { p: 0.25 }), [-0.12, 0.41, 0], { seg: 22 }).ring(0.222, 0.012, STEEL, [-0.12, 0.415, 0], { rx: H, seg: 24 });
+      for (let i = 0; i < 10; i++) { const q = i * 0.628; k.box([0.05, 0.075, 0.022], GUN, [-0.12 + Math.cos(q) * 0.228, 0.45, Math.sin(q) * 0.228], { ry: -q, rz: 0.2, b: 0.004 }); }
+      k.box([0.16, 0.12, 0.34], b, [-0.5, 0.42, 0], { b: 0.012 }).box([0.13, 0.006, 0.28], team, [-0.5, 0.483, 0], { b: 0 }); grille(k, 0.17, 0.366, 0, 0.12, 0.3, 4);
+      k.rod([-0.42, 0.48, 0.14], [-0.42, 0.98, 0.14], 0.012, STEEL, 0.008); for (let i = 0; i < 4; i++) k.rod([-0.42, 0.7 + i * 0.075, 0.08], [-0.42, 0.7 + i * 0.075, 0.2], 0.005, STEEL); k.ball(0.014, GLOW, [-0.42, 0.99, 0.14], 1); whip(k, -0.56, 0.48, -0.14, 0.5);
+      return [part(k)];
     }
     case 'glider': {
-      k.wedge([1.05, 0.16, 0.42], 0.7, a, [0, 0.3, 0]).box([0.36, 0.06, 0.2], '#9fd6e0', [0.14, 0.4, 0]);
-      for (const z of [-0.42, 0.42]) k.ring(0.23, 0.045, b, [-0.12, 0.24, z], { rx: H }).cyl(0.18, 0.18, 0.03, GLOW, [-0.12, 0.23, z]);
-      k.box([0.4, 0.42, 0.03], TEAM, [-0.4, 0.56, 0], { rz: 0.45 }).box([0.2, 0.05, 0.9], TEAM, [-0.34, 0.33, 0]);
-      const g = new Kit().ball(0.08, GLOW, [0.1, 0, 0]).box([0.3, 0.04, 0.04], DARK, [0.1, 0, 0]);
-      return [still(k), aim(g, [0.3, 0.46, 0])];
+      // omhulde rotoren naast een smalle romp
+      k.prism([[-0.6, 0.33], [-0.42, 0.42], [-0.05, 0.45], [0.2, 0.44], [0.46, 0.34], [0.6, 0.27], [0.44, 0.22], [-0.44, 0.24]], 0.24, a, [0, 0, 0], { b: 0.035 }).prism([[-0.04, 0.44], [0.04, 0.5], [0.2, 0.485], [0.4, 0.375], [0.2, 0.42]], 0.17, GLASS, [0, 0, 0], { b: 0.03 }).rod([0.05, 0.505, 0], [0.38, 0.385, 0], 0.006, b);
+      k.both(0.4, (z) => {
+        const s = side(z);
+        k.lathe([[0.215, -0.045], [0.25, -0.04], [0.258, 0], [0.244, 0.038], [0.218, 0.04], [0.215, -0.045]], b, [-0.06, 0.32, z], { seg: 28 });
+        for (let i = 0; i < 5; i++) k.box([0.4, 0.006, 0.026], GUN, [-0.06, 0.325, z], { ry: i * 0.628, rx: 0.1, b: 0 });
+        k.cyl(0.035, 0.04, 0.05, STEEL, [-0.06, 0.325, z], { seg: 10 }).box([0.42, 0.012, 0.02], GUN, [-0.06, 0.29, z], { b: 0 }).box([0.02, 0.012, 0.42], GUN, [-0.06, 0.29, z], { b: 0 });
+        k.box([0.2, 0.035, 0.1], a, [-0.06, 0.33, s * 0.15], { b: 0.01 }).box([0.18, 0.012, 0.03], team, [-0.06, 0.362, z + s * 0.232], { b: 0.003 });
+        k.prism([[-0.44, 0.34], [-0.6, 0.55], [-0.5, 0.55], [-0.3, 0.36]], 0.014, team, [0, 0, s * 0.1], { b: 0.004, rx: s * 0.3 }).rod([-0.36, 0.21, s * 0.1], [0.26, 0.2, s * 0.12], 0.011, GUN).rod([-0.06, 0.24, s * 0.07], [-0.06, 0.2, s * 0.11], 0.009, GUN);
+        k.cyl(0.04, 0.048, 0.16, GUN, [-0.52, 0.36, s * 0.085], { rz: H, seg: 10 }).box([0.006, 0.014, 0.014], RED, [-0.6, 0.5, s * 0.14], { b: 0 });
+      });
+      k.box([0.12, 0.004, 0.1], MARK, [-0.24, 0.438, 0], { b: 0 }); whip(k, -0.3, 0.43, 0, 0.22);
+      g.ball(0.04, GUN, [0, 0, 0], 1).both(0.022, (z) => g.rod([0.02, -0.005, z], [0.24, -0.01, z], 0.008, STEEL, 0.004)).ring(0.026, 0.006, COP, [0.1, -0.007, 0], { ry: H, seg: 10 }).ring(0.026, 0.006, COP, [0.14, -0.007, 0], { ry: H, seg: 10 });
+      return [part(k), part(g, 'aim', [0.42, 0.2, 0])];
     }
     case 'harv': {
-      wheels(0.45, 0.4, 0.2);
-      k.cyl(0.2, 0.2, 0.14, TIRE, [0, 0.2, 0.4], { rx: H }, 9).cyl(0.2, 0.2, 0.14, TIRE, [0, 0.2, -0.4], { rx: H }, 9);
-      k.box([1.25, 0.18, 0.62], b, [0, 0.36, 0]).wedge([0.72, 0.42, 0.72], 1.12, a, [-0.22, 0.62, 0]).box([0.6, 0.06, 0.62], GLOW, [-0.22, 0.85, 0]);
-      k.box([0.32, 0.36, 0.52], TEAM, [0.42, 0.62, 0]).box([0.02, 0.16, 0.42], '#9fd6e0', [0.59, 0.68, 0]);
-      k.cyl(0.14, 0.14, 0.7, c, [0.76, 0.18, 0], { rx: H }, 8);
-      return [still(k)];
+      for (const x of [-0.5, -0.2, 0.42]) k.both(0.33, (z) => wheel(k, 0.17, 0.14, x, z, b));
+      k.box([1.36, 0.07, 0.3], GUN, [-0.02, 0.27, 0], { b: 0.008 });
+      const bin = K ? a : L.c;
+      k.prism([[-0.74, 0.33], [-0.8, 0.66], [0.14, 0.66], [0.1, 0.33]], 0.6, bin, [0, 0, 0], { b: 0.014, kz: 1.1 }).box([0.86, 0.05, 0.56], RUB, [-0.33, 0.645, 0], { b: 0 });
+      for (let i = 0; i < 7; i++) k.both(0.318, (z) => k.box([0.022, 0.32, 0.03], b, [-0.7 + i * 0.128, 0.5, z], { rx: side(z) * 0.09, b: 0.004 }));
+      k.both(0.335, (z) => k.box([0.94, 0.03, 0.03], b, [-0.33, 0.665, z], { b: 0.006 }).box([0.24, 0.09, 0.008], team, [-0.33, 0.52, side(z) * 0.342], { rx: side(z) * 0.09, b: 0 })).box([0.03, 0.03, 0.66], b, [-0.8, 0.665, 0], { b: 0.006 }).box([0.03, 0.12, 0.62], b, [0.15, 0.7, 0], { b: 0.006 });
+      // lading: brokken glas in zand
+      k.box([0.84, 0.06, 0.52], mat('#7d745f', 1, 0, 5, { wear: 0 }), [-0.33, 0.66, 0], { b: 0.03 });
+      for (let i = 0; i < 26; i++) k.add(new THREE.OctahedronGeometry(0.028 + (i % 5) * 0.011, 0), i % 3 ? ORE : mat('#5b5a4c', 0.95, 0, 5, { wear: 0 }), [-0.7 + ((i * 0.618) % 1) * 0.74, 0.69 + (i % 3) * 0.012, (((i * 0.7548 + 0.3) % 1) - 0.5) * 0.44], { rx: i, rz: i * 1.7 }, 0.2);
+      k.prism([[0.2, 0.31], [0.2, 0.72], [0.44, 0.72], [0.54, 0.56], [0.68, 0.52], [0.7, 0.31]], 0.46, a, [0, 0, 0], { b: 0.016 }).both(0.105, (z) => k.box([0.006, 0.13, 0.17], GLASS, [0.497, 0.645, z], { rz: 0.56, b: 0 }));
+      k.both(0.232, (z) => { k.box([0.17, 0.12, 0.006], GLASS, [0.34, 0.63, z], { b: 0 }).box([0.2, 0.012, 0.006], GUN, [0.34, 0.5, z], { b: 0 }).rod([0.48, 0.6, z * 1.05], [0.5, 0.6, z * 1.35], 0.007, GUN).box([0.012, 0.08, 0.05], GUN, [0.5, 0.61, z * 1.4], { b: 0 }).rod([0.6, 0.34, z * 1.1], [0.88, 0.2, z * 1.15], 0.02, WARN).box([0.2, 0.012, 0.16], b, [0.42, 0.355, z * 1.36], { b: 0 }); lamp(k, 0.705, 0.42, z * 0.75); });
+      k.box([0.2, 0.008, 0.36], team, [0.32, 0.726, 0], { b: 0 }).box([0.05, 0.03, 0.05], RED, [0.28, 0.745, 0.14], { b: 0.006 }).cyl(0.022, 0.024, 0.36, RUST, [0.17, 0.72, -0.26], { seg: 8 }); grille(k, 0.61, 0.545, 0, 0.1, 0.32, 4);
+      // freeskop
+      k.cyl(0.05, 0.05, 0.62, GUN, [0.92, 0.13, 0], { rx: H, seg: 12 }).box([0.02, 0.16, 0.64], GUN, [0.8, 0.2, 0], { rz: -0.4, b: 0.004 });
+      for (let i = 0; i < 40; i++) { const q = i * 0.9; k.box([0.02, 0.055, 0.02], STEEL, [0.92 + Math.sin(q) * 0.068, 0.13 + Math.cos(q) * 0.068, -0.3 + (i / 39) * 0.6], { rz: -q, b: 0 }); }
+      if (!K) k.both(0.34, (z) => slat(k, -0.74, 0.08, 0.38, 0.6, z * 1.06, 4, RUST));
+      return [part(k)];
     }
     case 'officer': {
-      wheels(0.38, 0.31, 0.17);
-      k.wedge([1.05, 0.26, 0.54], 0.82, a, [0, 0.36, 0]).box([0.46, 0.2, 0.44], TEAM, [-0.08, 0.58, 0]).box([0.02, 0.12, 0.36], '#9fd6e0', [0.155, 0.6, 0]);
-      k.box([0.16, 0.05, 0.56], '#f0c75a', [0.4, 0.45, 0]);
-      k.cyl(0.018, 0.018, 1.15, DARK, [-0.42, 1, 0.18], {}, 5).box([0.46, 0.28, 0.02], TEAM, [-0.66, 1.4, 0.18]).box([0.46, 0.06, 0.03], '#f0c75a', [-0.66, 1.4, 0.18]);
-      const g = new Kit().cyl(0.09, 0.11, 0.1, DARK, [0, 0, 0]).box([0.44, 0.07, 0.07], DARK, [0.2, 0.04, 0]);
-      return [still(k), aim(g, [-0.06, 0.72, 0])];
+      k.four(0.4, 0.28, (x, z) => { wheel(k, 0.15, 0.12, x, z, b); k.box([0.34, 0.014, 0.15], a, [x, 0.33, z], { b: 0.004 }); });
+      k.prism([[-0.6, 0.2], [-0.64, 0.4], [-0.56, 0.45], [0.24, 0.45], [0.6, 0.36], [0.64, 0.24], [0.52, 0.14], [-0.5, 0.14]], 0.44, a, [0, 0, 0], { b: 0.014 }).prism([[-0.52, 0.44], [-0.47, 0.6], [0.06, 0.6], [0.24, 0.44]], 0.4, a, [0, 0, 0], { b: 0.014, kz: 0.84 });
+      k.both(0.085, (z) => k.box([0.006, 0.08, 0.13], GLASS, [0.166, 0.527, z], { rz: 0.84, b: 0 })).both(0.19, (z) => { for (const x of [-0.06, -0.24]) k.box([0.11, 0.075, 0.006], GLASS, [x, 0.525, z * 0.955], { rx: -side(z) * 0.2, b: 0 }); k.box([0.36, 0.1, 0.012], team, [-0.08, 0.34, side(z) * 0.225], { b: 0.004 }); lamp(k, 0.645, 0.31, z * 0.8); });
+      k.box([0.03, 0.06, 0.4], GUN, [0.66, 0.2, 0]).box([0.26, 0.006, 0.16], team, [0.4, 0.418, 0], { rz: -0.245, b: 0 });
+      k.box([0.16, 0.09, 0.3], b, [-0.42, 0.64, 0], { b: 0.01 }); roll(k, -0.57, 0.48, 0, 0.32, L.tarp); can(k, -0.65, 0.33, 0.12, b); can(k, -0.65, 0.33, 0.05, b);
+      // masten, schotel en commandovlag
+      k.rod([-0.46, 0.6, 0.15], [-0.46, 1.22, 0.15], 0.011, STEEL, 0.007).prism([[0, 0], [-0.1, 0.02], [-0.2, 0], [-0.32, 0.02], [-0.32, 0.18], [-0.2, 0.16], [-0.1, 0.19], [0, 0.17]], 0.008, FLAG, [-0.465, 1.02, 0.15], { b: 0 }).lathe([[0, 0], [0.05, 0.006], [0.1, 0.035], [0.095, 0.037], [0.045, 0.012], [0, 0.006]], mat('#b9b8ac', 0.6, 0.1, 0), [-0.36, 0.76, -0.08], { rz: -0.7, seg: 16 }).rod([-0.38, 0.68, -0.08], [-0.36, 0.76, -0.08], 0.01, GUN); whip(k, -0.5, 0.6, -0.15, 0.62); whip(k, -0.3, 0.6, 0.16, 0.42);
+      g.cyl(0.075, 0.08, 0.03, GUN, [0, 0, 0]).box([0.15, 0.08, 0.1], a, [0, 0.06, 0], { b: 0.01 }).box([0.05, 0.05, 0.05], b, [0.03, 0.12, 0.06], { b: 0.006 }).box([0.006, 0.03, 0.03], GLASS, [0.057, 0.12, 0.06], { b: 0 }); barrel(g, 0.07, 0.06, 0, 0.32, 0.013);
+      return [part(k), part(g, 'aim', [-0.12, 0.615, 0])];
     }
   }
 }
 
-/** Gebouwen staan met hun midden op 0,0. */
-export function buildingModel(t: BuildingType, f: Faction): Part[] {
-  const [a, b, c] = LOOK.hull[f];
+// ---- gebouwen ----
+/** Verharding met kabelgoot, vlekken en losse rand; loopt door tot onder de grond. */
+function pad(k: Kit, s: number, f: Faction) {
+  k.box([s - 0.05, 0.4, s - 0.05], CONC, [0, -0.14, 0], { b: 0.02 }).box([s - 0.16, 0.02, s - 0.16], FLOOR, [0, 0.065, 0], { b: 0.004 });
+  const e = s / 2 - 0.09;
+  if (f === 'keer') k.four(e, e, (x, z) => { for (const [u, v] of [[0, 0], [-Math.sign(x) * 0.2, 0], [0, -Math.sign(z) * 0.2]]) k.box([u ? 0.15 : 0.1, 0.1, v ? 0.15 : 0.1], CONC, [x + u, 0.11, z + v], { k: 0.82, b: 0.008 }); });
+  else k.four(e, e, (x, z) => { for (let i = 0; i < 3; i++) k.box([0.1, 0.05, 0.06], L_SAND, [x - Math.sign(x) * i * 0.08, 0.1 + (i % 2) * 0.03, z], { b: 0.018, ry: i * 0.3 }); });
+}
+const L_SAND = mat('#8c7d5f', 0.98, 0, 4, { wear: 0 });
+function rail(k: Kit, x0: number, z0: number, x1: number, z1: number, y: number, m: Mat = STEEL) {
+  const n = Math.max(1, Math.round(Math.hypot(x1 - x0, z1 - z0) / 0.16));
+  for (let i = 0; i <= n; i++) k.rod([x0 + ((x1 - x0) * i) / n, y, z0 + ((z1 - z0) * i) / n], [x0 + ((x1 - x0) * i) / n, y + 0.085, z0 + ((z1 - z0) * i) / n], 0.0045, m);
+  for (const h of [0.045, 0.085]) k.rod([x0, y + h, z0], [x1, y + h, z1], 0.0045, m);
+}
+const rim = (k: Kit, x0: number, z0: number, x1: number, z1: number, y: number) => { rail(k, x0, z0, x1, z0, y); rail(k, x1, z0, x1, z1, y); rail(k, x1, z1, x0, z1, y); rail(k, x0, z1, x0, z0, y); };
+function ladder(k: Kit, x: number, z: number, y0: number, y1: number) {
+  for (const s of [-0.03, 0.03]) k.rod([x + s, y0, z], [x + s, y1, z], 0.005, STEEL);
+  for (let y = y0 + 0.04; y < y1; y += 0.05) k.rod([x - 0.03, y, z], [x + 0.03, y, z], 0.0035, STEEL);
+}
+/** dakkast van een luchtbehandeling */
+function ac(k: Kit, x: number, y: number, z: number, s = 1) {
+  k.box([0.24 * s, 0.12 * s, 0.17 * s], mat('#8f918c', 0.7, 0.3, 0, { p: 0.3 }), [x, y + 0.07 * s, z], { b: 0.008 }).cyl(0.06 * s, 0.06 * s, 0.014, GUN, [x - 0.045 * s, y + 0.137 * s, z], { seg: 14 }).cyl(0.02 * s, 0.02 * s, 0.018, STEEL, [x - 0.045 * s, y + 0.138 * s, z], { seg: 8 });
+  for (let i = 0; i < 5; i++) k.box([0.16 * s, 0.006, 0.004], GUN, [x, y + (0.035 + i * 0.018) * s, z + 0.087 * s], { b: 0 });
+}
+const vent = (k: Kit, x: number, y: number, z: number, r = 0.035, h = 0.12) => k.cyl(r * 0.8, r * 0.8, h, STEEL, [x, y + h / 2, z], { seg: 9 }).cyl(r * 0.5, r * 1.35, 0.03, STEEL, [x, y + h + 0.01, z], { seg: 10 });
+/** rij smalle ramen in een gevel met normaal +z */
+function row(k: Kit, n: number, x0: number, x1: number, y: number, z: number, lit = 3, o: Opt = {}) {
+  for (let i = 0; i < n; i++) { const x = x0 + ((x1 - x0) * i) / Math.max(1, n - 1); k.box([0.085, 0.07, 0.012], (i * 7 + Math.round(y * 10)) % lit === 0 ? LIT : GLASS, [x, y, z], { b: 0, ...o }).box([0.1, 0.012, 0.024], CONC, [x, y - 0.042, z], { b: 0, ...o }); }
+}
+const door = (k: Kit, x: number, y: number, z: number, m: Mat = GUN) => k.box([0.13, 0.22, 0.02], m, [x, y + 0.11, z], { b: 0.004 }).box([0.2, 0.014, 0.1], STEEL, [x, y + 0.255, z + 0.04], { b: 0 }).box([0.03, 0.02, 0.02], LIT, [x, y + 0.24, z + 0.02], { b: 0 });
+function gate(k: Kit, x: number, y: number, z: number, w: number, h: number, L: Look) {
+  k.box([w + 0.1, h + 0.07, 0.05], CONC, [x, y + h / 2 + 0.03, z - 0.012], { b: 0.01 }).box([w, h, 0.03], L.roof, [x, y + h / 2, z + 0.006], { b: 0 });
+  for (let i = 1; i < 6; i++) k.box([w, 0.008, 0.012], GUN, [x, y + (h * i) / 6, z + 0.024], { b: 0 });
+  for (const s of [-1, 1]) k.box([0.035, h * 0.55, 0.035], WARN, [x + s * (w / 2 + 0.05), y + h * 0.28, z + 0.05], { b: 0.004 });
+  k.box([w * 0.9, 0.006, 0.16], FLOOR, [x, y + 0.012, z + 0.1], { b: 0 }).box([0.06, 0.03, 0.05], LAMP, [x, y + h + 0.09, z + 0.03], { b: 0 });
+}
+const drum = (k: Kit, x: number, y: number, z: number, m: Mat) => k.cyl(0.045, 0.045, 0.12, m, [x, y + 0.06, z], { seg: 12 }).ring(0.046, 0.004, m, [x, y + 0.04, z], { rx: H, seg: 12 }).ring(0.046, 0.004, m, [x, y + 0.08, z], { rx: H, seg: 12 });
+const crate = (k: Kit, x: number, y: number, z: number, s = 0.12, r = 0, m: Mat = WOOD) => k.box([s * 1.3, s * 0.7, s], m, [x, y + s * 0.35, z], { ry: r, b: 0.006 });
+const container = (k: Kit, x: number, y: number, z: number, m: Mat, r = 0) => { k.box([0.56, 0.23, 0.22], { ...m, t: 3 }, [x, y + 0.12, z], { ry: r, b: 0.008 }); };
+function flag(k: Kit, x: number, z: number, h: number) {
+  k.rod([x, 0.06, z], [x, h, z], 0.01, STEEL, 0.006).prism([[0, 0], [0.1, 0.02], [0.22, -0.01], [0.36, 0.015], [0.36, 0.21], [0.22, 0.185], [0.1, 0.215], [0, 0.2]], 0.006, FLAG, [x, h - 0.22, z], { b: 0 });
+}
+/** vakwerkmast */
+function lattice(k: Kit, x: number, z: number, y0: number, y1: number, w0: number, w1: number, n: number, m: Mat = STEEL, r = 0.01) {
+  const at = (t: number, i: number): V3 => { const w = w0 + (w1 - w0) * t; return [x + (i === 0 || i === 3 ? -w : w), y0 + (y1 - y0) * t, z + (i < 2 ? -w : w)]; };
+  for (let i = 0; i < 4; i++) k.rod(at(0, i), at(1, i), r, m, r * 0.7);
+  for (let j = 0; j < n; j++) for (let i = 0; i < 4; i++) k.rod(at(j / n, i), at((j + 1) / n, (i + 1) % 4), r * 0.5, m).rod(at((j + 1) / n, i), at((j + 1) / n, (i + 1) % 4), r * 0.5, m);
+}
+/** halfronde loods van golfplaat, as langs x */
+function hangar(k: Kit, r: number, len: number, p: V3, L: Look, bays = 5) {
+  k.vault(r, len, L.roof, p, { b: 0.008 });
+  for (let i = 0; i <= bays; i++) k.vault(r + 0.012, 0.03, i === 1 || i === bays - 1 ? L.team : L.b, [p[0] - len / 2 + (len * i) / bays, p[1], p[2]], { b: 0.004 });
+}
+function dish(k: Kit, r: number, p: V3, tilt: number) {
+  k.lathe([[0, 0], [r * 0.45, r * 0.06], [r * 0.8, r * 0.22], [r, r * 0.4], [r * 0.97, r * 0.41], [r * 0.77, r * 0.25], [r * 0.4, r * 0.1], [0, r * 0.05]], mat('#a9aaa2', 0.65, 0.15, 0, { p: 0.4 }), p, { rz: tilt, seg: 24 });
+}
+
+function buildBuilding(t: BuildingType, f: Faction): Part[] {
+  const L = LOOKS[f];
+  const { a, b, team } = L;
   const K = f === 'keer';
-  const k = new Kit();
-  const slab = (s: number) => k.wedge([s - 0.12, 0.14, s - 0.12], 0.96, '#77736a', [0, 0.05, 0]);
+  const k = new Kit(0.42);
+  const G = 0.075;
   switch (t) {
     case 'hq': {
-      slab(3);
-      k.wedge([2.5, 0.95, 2.3], 0.84, a, [0, 0.55, 0]).wedge([1.5, 0.7, 1.4], 0.82, b, [-0.25, 1.35, -0.1]).box([1.3, 0.1, 1.2], TEAM, [-0.25, 1.73, -0.1]);
-      k.box([2.56, 0.14, 0.5], TEAM, [0, 0.72, 0.86]);
-      for (const x of [-1.05, 1.05]) for (const z of [-0.95, 0.95]) k.wedge([0.42, 1.25, 0.42], 0.7, c, [x, 0.65, z]);
-      k.box([0.6, 0.55, 0.1], DARK, [0.2, 0.36, 1.14]);
-      for (let i = 0; i < 4; i++) k.box([0.18, 0.12, 0.04], '#ffd98a', [-0.7 + i * 0.3, 1.35, 0.58], { rx: -0.13 });
-      const d = new Kit().cyl(0.05, 0.05, 0.4, DARK, [0, 0, 0]).add(new THREE.SphereGeometry(0.42, 12, 4, 0, Math.PI * 2, 0, 1), c, [0.1, 0.12, 0], { rz: -1.1 });
-      return [still(k), { geo: d.done(), move: 'spinY', at: [0.72, 1.35, -0.55] }];
+      pad(k, 3, f);
+      const d = new Kit(0.5);
+      if (K) {
+        // bunkercomplex met commandotoren
+        k.box([2.3, 0.62, 1.75], L.wall, [0.05, 0.38, -0.3], { b: 0.02, k: 0.96 }).box([2.26, 0.05, 1.7], CONC, [0.05, 0.715, -0.3], { b: 0.012 }).box([1.0, 0.44, 0.7], L.wall, [-0.75, 0.29, 0.8], { b: 0.02, k: 0.97 }).box([0.98, 0.04, 0.68], CONC, [-0.75, 0.53, 0.8], { b: 0.01 });
+        k.box([1.02, 0.62, 0.86], L.wall, [-0.42, 1.03, -0.48], { b: 0.018 }).box([1.1, 0.16, 0.94], GLASS, [-0.42, 1.42, -0.48], { b: 0.01 }).box([1.18, 0.05, 1.02], b, [-0.42, 1.525, -0.48], { b: 0.012 }).box([0.9, 0.012, 0.74], team, [-0.42, 1.556, -0.48], { b: 0 });
+        for (let i = 0; i < 9; i++) k.box([0.018, 0.17, 0.02], b, [-0.96 + i * 0.135, 1.42, 0.0], { b: 0 }); for (let i = 0; i < 7; i++) k.box([0.02, 0.17, 0.018], b, [0.14, 1.42, -0.9 + i * 0.14], { b: 0 });
+        row(k, 5, -0.82, -0.02, 1.16, -0.045, 2); row(k, 5, -0.82, -0.02, 0.92, -0.045, 3); row(k, 8, -0.02, 1.02, 0.52, 0.575, 3, { rx: -0.05 }); row(k, 8, -0.02, 1.02, 0.28, 0.585, 4, { rx: -0.05 }); row(k, 4, -1.12, -0.72, 0.36, 1.152, 2);
+        rim(k, -1.04, -1.12, 1.14, 0.5, 0.74); rim(k, -0.96, -0.94, 0.12, -0.02, 1.55); rim(k, -1.2, 0.5, -0.3, 1.1, 0.55);
+        door(k, -0.4, G, 1.16); gate(k, 0.72, G, 0.6, 0.42, 0.34, L); k.box([0.62, 0.012, 0.46], team, [0.66, 0.745, 0.12], { b: 0 });
+        ac(k, 0.4, 0.74, -0.85, 1.2); ac(k, 0.75, 0.74, -0.85, 1.2); ac(k, 0.4, 0.74, -0.5); vent(k, 0.98, 0.74, -0.2); vent(k, 0.98, 0.74, -0.05); ac(k, -1.0, 0.55, 0.75, 0.9); ladder(k, 0.17, -0.02, 0.74, 1.55);
+        lattice(k, -0.7, -0.72, 1.55, 2.6, 0.07, 0.03, 7, STEEL, 0.009); k.ball(0.018, RED, [-0.7, 2.62, -0.72], 1); whip(k, -0.2, 1.55, -0.85, 0.6); whip(k, -0.05, 1.55, -0.85, 0.45); dish(k, 0.11, [-0.7, 2.15, -0.62], -0.4);
+        container(k, 0.95, G, 1.05, b); container(k, 0.95, G + 0.235, 1.07, mat('#5d6153', 0.75, 0.3, 3), 0.04); for (let i = 0; i < 4; i++) drum(k, 0.42 + (i % 2) * 0.1, G, 1.2 + Math.floor(i / 2) * 0.1, i ? b : WARN); flag(k, -0.1, 1.3, 1.25);
+      } else {
+        // commandopost: radarkoepel tussen loodsen van golfplaat en zeildoek
+        hangar(k, 0.52, 1.9, [-0.2, G, -0.75], L, 6); hangar(k, 0.36, 1.1, [-0.7, G, 0.35], L, 4);
+        k.cyl(0.62, 0.66, 0.42, L.wall, [0.68, 0.28, 0.12], { seg: 28 }).lathe([[0.6, 0], [0.63, 0.12], [0.57, 0.34], [0.42, 0.52], [0.2, 0.62], [0, 0.65]], mat('#a59c86', 0.75, 0.02, 0, { p: 0.9 }), [0.68, 0.48, 0.12], { seg: 26 }).ring(0.63, 0.018, team, [0.68, 0.49, 0.12], { rx: H, seg: 36 });
+        for (let i = 0; i < 12; i++) { const q = i * 0.5236; k.box([0.012, 0.09, 0.1], i % 4 === 1 ? LIT : GLASS, [0.68 + Math.cos(q) * 0.648, 0.32, 0.12 + Math.sin(q) * 0.648], { ry: -q, b: 0 }); }
+        door(k, -0.7 + 0.56, G, 0.35 + 0.02, GUN); k.box([0.02, 0.3, 0.3], GUN, [0.76, 0.22, -0.75], { b: 0 });
+        // zonnedoek op palen, zandzakken
+        k.prism([[-0.55, 0.52], [-0.2, 0.6], [0.2, 0.6], [0.5, 0.5], [0.2, 0.585], [-0.2, 0.585]], 0.62, L.tarp, [-0.45, 0, 1.0], { b: 0 }); for (const [x, z] of [[-0.98, 0.72], [-0.98, 1.28], [0.04, 0.72], [0.04, 1.28]]) k.rod([x, G, z], [x, 0.52, z], 0.01, WOOD);
+        crate(k, -0.7, G, 1.0); crate(k, -0.52, G, 1.05, 0.12, 0.4); crate(k, -0.68, G + 0.085, 1.02, 0.1, 0.2, b); k.box([0.3, 0.02, 0.18], WOOD, [-0.2, 0.28, 1.0], { b: 0.004 }).four(0.13, 0.07, (x, z) => { k.rod([-0.2 + x, G, 1.0 + z], [-0.2 + x, 0.27, 1.0 + z], 0.006, WOOD); });
+        for (let i = 0; i < 9; i++) for (let j = 0; j < 2; j++) k.box([0.11, 0.05, 0.065], L_SAND, [0.45 + i * 0.1 + j * 0.05, 0.1 + j * 0.045, 1.2], { b: 0.02, ry: ((i * 7) % 5) * 0.06 });
+        ac(k, -0.6, G, -1.32, 1); lattice(k, -1.15, -0.1, G, 2.35, 0.09, 0.035, 11, RUST, 0.012); k.ball(0.018, RED, [-1.15, 2.37, -0.1], 1); for (const [x, z] of [[-1.42, -0.5], [-0.75, 0.0], [-1.42, 0.35]]) k.rod([-1.15, 1.8, -0.1], [x, G, z], 0.0035, GUN); dish(k, 0.12, [-1.06, 1.6, -0.02], -0.6);
+        container(k, 0.9, G, -1.2, L.b); flag(k, 0.25, 0.95, 1.2); for (let i = 0; i < 5; i++) drum(k, 1.2 + (i % 2) * 0.1, G, -0.6 + Math.floor(i / 2) * 0.1, i % 2 ? RUST : b);
+      }
+      d.cyl(0.035, 0.05, 0.22, b, [0, 0, 0], { seg: 10 }).box([0.08, 0.08, 0.2], b, [0, 0.12, 0], { b: 0.01 }); dish(d, 0.32, [0.02, 0.15, 0], -1.05); d.rod([0.03, 0.16, 0], [0.24, 0.3, 0], 0.006, STEEL).ball(0.02, GUN, [0.25, 0.305, 0], 1); for (const z of [-0.18, 0.18]) d.rod([0.12, 0.2 + 0.02, z], [0.24, 0.3, 0], 0.004, STEEL);
+      return [part(k), part(d, 'spinY', K ? [0.62, 0.86, -0.18] : [0.68, 1.2, 0.12])];
     }
     case 'turbine': {
-      slab(2);
-      k.wedge([0.9, 0.5, 0.9], 0.7, a, [0, 0.36, 0]).cyl(0.09, 0.17, 2.7, c, [0, 1.8, 0]).box([0.62, 0.24, 0.24], TEAM, [-0.05, 3.15, 0]).box([0.5, 0.3, 0.3], b, [0.65, 0.25, 0.55]);
-      const r = new Kit().ball(0.14, DARK, [0, 0, 0]);
+      pad(k, 2, f);
+      const y = 3.15;
+      if (K) k.cyl(0.3, 0.36, 0.16, CONC, [0, 0.13, 0], { seg: 20 }).cyl(0.062, 0.125, 2.95, mat('#b6b8b3', 0.55, 0.15, 0, { p: 0.12, wear: 0.4 }), [0, 1.66, 0], { seg: 18 }).cyl(0.108, 0.111, 0.09, team, [0, 0.75, 0], { seg: 18 }).box([0.09, 0.17, 0.012], GUN, [0, 0.32, 0.122], { b: 0.004 });
+      else { lattice(k, 0, 0, G, 3.05, 0.36, 0.05, 12, RUST, 0.018); k.four(0.36, 0.36, (x, z) => { k.box([0.14, 0.1, 0.14], CONC, [x, 0.11, z], { k: 0.85 }); }); ladder(k, 0, 0.12, 1.6, 3.0); }
+      k.prism([[-0.32, -0.07], [-0.36, 0.0], [-0.3, 0.075], [0.16, 0.085], [0.21, 0.05], [0.21, -0.05], [0.1, -0.08]], 0.17, K ? mat('#b6b8b3', 0.55, 0.15, 0, { p: 0.3 }) : a, [0, y, 0], { b: 0.03 }).box([0.2, 0.05, 0.176], team, [-0.12, y, 0], { b: 0.004 }).rod([-0.28, y + 0.07, 0], [-0.28, y + 0.17, 0], 0.005, GUN).box([0.02, 0.02, 0.02], RED, [-0.2, y + 0.095, 0], { b: 0 });
+      // schakelkast, transformator, kabels
+      k.box([0.34, 0.26, 0.26], mat('#7d807a', 0.7, 0.3, 0, { p: 0.5 }), [0.6, 0.21, 0.55], { b: 0.01 }).box([0.3, 0.008, 0.22], team, [0.6, 0.345, 0.55], { b: 0 }).box([0.11, 0.18, 0.006], b, [0.53, 0.2, 0.683], { b: 0 }).box([0.11, 0.18, 0.006], b, [0.67, 0.2, 0.683], { b: 0 });
+      k.box([0.2, 0.2, 0.16], b, [-0.6, 0.18, 0.58], { b: 0.01 }); for (let i = 0; i < 6; i++) k.box([0.012, 0.16, 0.05], GUN, [-0.68 + i * 0.032, 0.18, 0.68], { b: 0 }); for (let i = 0; i < 3; i++) k.rod([-0.66 + i * 0.06, 0.28, 0.58], [-0.66 + i * 0.06, 0.38, 0.58], 0.012, mat('#6b5148', 0.3, 0, 0), 0.008);
+      k.rod([0.42, 0.1, 0.55], [0.08, 0.1, 0.12], 0.014, RUB).rod([-0.5, 0.1, 0.55], [-0.08, 0.1, 0.1], 0.014, RUB); rail(k, 0.3, 0.85, 0.9, 0.85, G); rail(k, 0.9, 0.85, 0.9, 0.3, G);
+      const r = new Kit(0.6).lathe([[0, 0], [0.075, 0.01], [0.075, 0.07], [0.045, 0.13], [0, 0.15]], K ? b : a, [-0.02, 0, 0], { rz: -H });
       for (let i = 0; i < 3; i++) {
-        const an = (i * Math.PI * 2) / 3;
-        r.box([0.05, 1.35, 0.2], '#e9ece8', [0, Math.cos(an) * 0.72, Math.sin(an) * 0.72], { rx: an });
+        const q = new Kit(0.8).prism([[-0.012, 0.05], [0.03, 0.06], [0.085, 0.24], [0.06, 0.7], [0.022, 1.4], [0.004, 1.42], [-0.02, 0.7], [-0.026, 0.24]], 0.018, mat('#c4c5bf', 0.5, 0.05, 0, { p: 0, wear: 0.4 }), [0.03, 0, 0], { b: 0.006, ry: H - 0.25 }).box([0.03, 0.09, 0.055], MARK, [0.03, 1.22, -0.03], { b: 0.004, ry: -0.25 });
+        for (const e of q.parts) r.parts.push(e.applyMatrix4(new THREE.Matrix4().makeRotationX((i * Math.PI * 2) / 3)));
       }
-      return [still(k), { geo: r.done(), move: 'spinX', at: [0.32, 3.15, 0] }];
+      return [part(k), part(r, 'spinX', [0.26, y, 0])];
     }
     case 'refinery': {
-      slab(3);
-      k.wedge([1.5, 1.1, 2.2], 0.88, a, [-0.55, 0.65, 0]).box([1.36, 0.1, 1.96], TEAM, [-0.55, 1.24, 0]);
-      for (const z of [-0.65, 0.55]) k.cyl(0.42, 0.42, 1.3, c, [0.72, 0.75, z], {}, 12).cyl(0.44, 0.44, 0.14, GLOW, [0.72, 1.0, z], {}, 12).dome(0.42, b, [0.72, 1.4, z]);
-      k.cyl(0.13, 0.18, 1.5, b, [-0.95, 1.9, -0.6]).cyl(0.15, 0.15, 0.16, TEAM, [-0.95, 2.5, -0.6]);
-      k.box([0.9, 0.3, 0.7], DARK, [-0.4, 0.3, 1.05]).box([1.1, 0.06, 0.1], '#e8b23a', [-0.4, 0.5, 1.38]);
-      return [still(k)];
+      pad(k, 3, f);
+      if (K) { k.box([1.35, 0.72, 1.7], L.wall, [-0.62, 0.43, -0.32], { b: 0.018 }).prism([[-0.7, 0], [0, 0.22], [0.7, 0]], 1.76, L.roof, [-0.62, 0.78, -0.32], { b: 0.012 }).box([0.5, 0.012, 1.72], team, [-0.97, 0.905, -0.32], { rz: 0.304, b: 0 }); row(k, 5, -1.1, -0.14, 0.56, 0.535, 3); }
+      else { hangar(k, 0.66, 1.75, [-0.62, G, -0.32], L, 6); for (const g of k.parts.slice(-8)) g.translate(0.62, 0, 0.32).applyMatrix4(new THREE.Matrix4().makeRotationY(H)).translate(-0.62, 0, -0.32); }
+      // tanks met trap en leidingen
+      for (const [z, h] of [[-0.78, 1.05], [0.06, 0.85]] as const) {
+        k.cyl(0.36, 0.37, 0.06, CONC, [0.82, 0.1, z], { seg: 28 }).cyl(0.33, 0.33, h, K ? mat('#8d918c', 0.6, 0.45, 1) : mat('#978a70', 0.7, 0.35, 1), [0.82, 0.12 + h / 2, z], { seg: 28 }).lathe([[0.33, 0], [0.2, 0.06], [0, 0.085]], K ? b : a, [0.82, 0.12 + h, z], { seg: 28 }).cyl(0.334, 0.334, 0.07, team, [0.82, h - 0.08, z], { seg: 28 });
+        for (let i = 0; i < 3; i++) k.ring(0.333, 0.006, GUN, [0.82, 0.3 + i * 0.22, z], { rx: H, seg: 28 });
+        for (let i = 0; i < 14; i++) { const q = 0.5 + i * 0.14; k.box([0.07, 0.008, 0.04], STEEL, [0.82 + Math.cos(q) * 0.37, 0.14 + (i / 14) * h, z + Math.sin(q) * 0.37], { ry: -q, b: 0 }); }
+        for (let i = 0; i < 16; i++) { const q = i * 0.3927; k.rod([0.82 + Math.cos(q) * 0.32, 0.12 + h, z + Math.sin(q) * 0.32], [0.82 + Math.cos(q) * 0.32, 0.2 + h, z + Math.sin(q) * 0.32], 0.004, STEEL); } k.ring(0.32, 0.005, STEEL, [0.82, 0.2 + h, z], { rx: H, seg: 24 });
+        k.box([0.012, 0.3, 0.06], ORE, [0.82 - 0.335, 0.45, z], { b: 0 }).rod([0.82, h + 0.2, z], [0.82, h + 0.32, z], 0.026, STEEL).rod([0.82, h + 0.32, z], [0.3, h + 0.32, z], 0.026, STEEL).rod([0.3, h + 0.32, z], [0.3, 0.3, z], 0.026, STEEL);
+      }
+      for (const [x, y] of [[0.3, 0.18], [0.37, 0.18], [0.335, 0.24]]) k.rod([x, y, -1.2], [x, y, 0.75], 0.022, y > 0.2 ? COP : STEEL); for (let i = 0; i < 5; i++) k.box([0.16, 0.05, 0.03], GUN, [0.335, 0.13, -1.05 + i * 0.42], { b: 0 });
+      // schoorsteen met ringen, destillatiekolom
+      k.cyl(0.062, 0.1, 2.1, K ? CONC : RUST, [-0.95, 1.4, -0.6], { seg: 16 }).cyl(0.07, 0.072, 0.07, team, [-0.95, 2.28, -0.6], { seg: 16 }).cyl(0.066, 0.066, 0.03, GUN, [-0.95, 2.45, -0.6], { seg: 16 }).ring(0.11, 0.006, STEEL, [-0.95, 1.85, -0.6], { rx: H, seg: 16 }); k.box([0.012, 0.012, 0.012], RED, [-0.95, 2.47, -0.53], { b: 0 });
+      k.cyl(0.1, 0.1, 1.25, STEEL, [0.3, 0.72, 0.95], { seg: 16 }).dome(0.1, STEEL, [0.3, 1.34, 0.95], { seg: 14 }); for (const h of [0.45, 0.8, 1.1]) { k.cyl(0.16, 0.16, 0.012, GUN, [0.3, h, 0.95], { seg: 16 }).ring(0.16, 0.004, STEEL, [0.3, h + 0.08, 0.95], { rx: H, seg: 16 }); } ladder(k, 0.3, 1.06, G, 1.3);
+      gate(k, -0.62, G, K ? 0.56 : 0.6, 0.62, 0.4, L); vent(k, -0.3, K ? 0.9 : 0.62, -0.4); vent(k, -0.3, K ? 0.9 : 0.62, -0.8);
+      // stort met ruw glas
+      k.box([0.56, 0.05, 0.4], mat('#7d745f', 1, 0, 5, { wear: 0 }), [0.86, 0.1, 1.02], { b: 0.02 }); for (let i = 0; i < 24; i++) k.add(new THREE.OctahedronGeometry(0.03 + (i % 4) * 0.014, 0), i % 3 ? ORE : mat('#5b5a4c', 0.95, 0, 5, { wear: 0 }), [0.64 + ((i * 0.618) % 1) * 0.44, 0.13 + (i % 3) * 0.02, 0.88 + ((i * 0.7548) % 1) * 0.28], { rx: i, rz: i * 2 }, 0.2);
+      drum(k, -1.25, G, 1.0, WARN); drum(k, -1.14, G, 1.02, b); drum(k, -1.2, G, 1.12, RUST); crate(k, -0.05, G, 1.25, 0.12, 0.3);
+      return [part(k)];
     }
     case 'barracks': {
-      slab(2);
-      if (K) k.wedge([1.6, 0.7, 1.35], 0.86, a, [0, 0.45, -0.1]).box([1.3, 0.1, 1.1], TEAM, [0, 0.84, -0.1]);
-      else k.add(new THREE.CylinderGeometry(0.72, 0.72, 1.6, 12, 1, false, 0, Math.PI), c, [0, 0.12, -0.1], { rz: H, ry: 0 }).box([0.3, 0.06, 1.5], TEAM, [0, 0.82, -0.1]);
-      k.box([0.4, 0.45, 0.1], DARK, [0, 0.32, 0.6]).box([0.5, 0.36, 0.36], b, [0.6, 0.28, 0.65]).cyl(0.02, 0.02, 1.4, DARK, [-0.75, 0.9, 0.7], {}, 5).box([0.5, 0.3, 0.02], TEAM, [-0.5, 1.42, 0.7]);
-      return [still(k)];
+      pad(k, 2, f);
+      if (K) {
+        k.box([1.6, 0.42, 0.95], L.wall, [0, 0.27, -0.32], { b: 0.016 }).prism([[-0.54, 0], [0, 0.2], [0.54, 0]], 1.68, L.roof, [0, 0.475, -0.32], { b: 0.01, ry: H }).box([0.42, 0.01, 0.54], team, [-0.35, 0.585, -0.045], { rx: 0.355, b: 0 });
+        row(k, 3, -0.66, -0.3, 0.32, 0.16, 2); row(k, 3, 0.3, 0.66, 0.32, 0.16, 3); door(k, 0, G, 0.165, b); vent(k, 0.45, 0.6, -0.36); vent(k, 0.6, 0.6, -0.36); ac(k, -0.6, G, -0.88, 0.8);
+      } else {
+        hangar(k, 0.46, 1.6, [0, G, -0.36], L, 6); k.box([0.26, 0.3, 0.16], L.wall, [0, 0.22, 0.12], { b: 0.012 }).box([0.32, 0.02, 0.24], a, [0, 0.38, 0.13], { b: 0.004 }); door(k, 0, G, 0.21, b); row(k, 2, -0.6, -0.4, 0.25, 0.09, 1, { rx: -0.25 }); row(k, 2, 0.4, 0.6, 0.25, 0.09, 1, { rx: -0.25 });
+        k.prism([[-0.3, 0.3], [0, 0.42], [0.3, 0.3], [0, 0.405]], 0.42, L.tarp, [0.6, 0, 0.58], { b: 0 }); for (const x of [0.32, 0.88]) for (const z of [0.4, 0.76]) k.rod([x, G, z], [x, 0.3, z], 0.007, WOOD);
+      }
+      // borstwering, oefenplaats, kratten
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) k.box([0.105, 0.045, 0.06], L_SAND, [-0.86 + i * 0.095 + (j % 2) * 0.045, 0.1 + j * 0.042, 0.8], { b: 0.018, ry: ((i * 3 + j) % 4) * 0.07 });
+      crate(k, 0.62, G, 0.56); crate(k, 0.62, G + 0.085, 0.57, 0.1, 0.25, b); crate(k, 0.78, G, 0.66, 0.1, 0.8, b); drum(k, 0.84, G, 0.42, RUST); k.box([0.26, 0.012, 0.18], WOOD, [-0.35, 0.2, 0.52], { b: 0.003 }).four(0.11, 0.07, (x, z) => { k.rod([-0.35 + x, G, 0.52 + z], [-0.35 + x, 0.2, 0.52 + z], 0.006, WOOD); });
+      flag(k, 0.24, 0.84, 1.25); k.rod([-0.85, G, 0.3], [-0.85, 0.75, 0.3], 0.01, STEEL).box([0.08, 0.03, 0.05], LAMP, [-0.83, 0.76, 0.3], { b: 0 });
+      return [part(k)];
     }
     case 'factory': {
-      slab(3);
-      k.box([2.5, 1.05, 2.1], a, [0, 0.62, -0.2]);
-      for (let i = 0; i < 3; i++) k.wedge([0.8, 0.45, 2.06], 0.35, i === 1 ? TEAM : c, [-0.83 + i * 0.83, 1.36, -0.2]);
-      k.box([1.3, 0.85, 0.12], DARK, [0, 0.55, 0.86]).box([1.5, 0.1, 0.2], '#e8b23a', [0, 1.02, 0.88]);
-      for (let i = 0; i < 4; i++) k.box([1.26, 0.03, 0.14], '#3b4449', [0, 0.28 + i * 0.2, 0.86]);
-      k.cyl(0.12, 0.16, 1.5, b, [1.05, 1.7, -0.95]).cyl(0.12, 0.16, 1.2, b, [0.65, 1.6, -0.95]);
-      return [still(k)];
+      pad(k, 3, f);
+      if (K) {
+        k.box([2.45, 0.78, 1.75], L.wall, [0, 0.46, -0.42], { b: 0.018 });
+        for (let i = 0; i < 4; i++) { const x = -0.92 + i * 0.613; k.prism([[-0.3, 0], [-0.3, 0.06], [0.24, 0.3], [0.3, 0.3], [0.3, 0]], 1.78, i === 2 ? team : L.roof, [x, 0.84, -0.42], { b: 0.01 }).box([0.42, 0.01, 1.56], GLASS, [x - 0.05, 1.028, -0.42], { rz: 0.419, b: 0 }); for (let j = 0; j < 9; j++) k.box([0.43, 0.014, 0.014], GUN, [x - 0.05, 1.034, -1.18 + j * 0.19], { rz: 0.419, b: 0 }); }
+        row(k, 3, 0.72, 1.08, 0.62, 0.46, 2); row(k, 3, -1.08, -0.72, 0.62, 0.46, 3); for (const x of [-1.22, -0.4, 0.4, 1.22]) k.box([0.06, 0.8, 0.05], CONC, [x, 0.46, 0.46], { b: 0.008 });
+      } else {
+        hangar(k, 0.9, 2.3, [0, G, -0.42], L, 8); k.box([1.5, 0.9, 0.16], L.wall, [0, 0.5, 0.44], { b: 0.012, kx: 0.86 }).box([0.9, 0.03, 0.12], team, [0, 0.98, -0.42], { b: 0 });
+        for (let i = 0; i < 4; i++) k.box([0.3, 0.012, 0.44], GLASS, [-0.82 + i * 0.55, 0.88, 0.0], { rx: 0.5, b: 0 });
+      }
+      gate(k, 0, G, K ? 0.475 : 0.535, 0.92, 0.56, L);
+      // rails, kraan en stapelplaats voor de deur
+      for (const z of [0.72, 1.1]) k.box([2.3, 0.012, 0.02], STEEL, [0, 0.082, z], { b: 0 }); for (const x of [-1.2, 1.2]) k.four(0, 0.19, (_, z) => { k.rod([x, G, 0.91 + z], [x, 1.02, 0.91 + z * 0.4], 0.018, WARN); }).box([0.04, 0.05, 0.42], GUN, [x, 0.1, 0.91], { b: 0.004 }); k.box([2.46, 0.07, 0.06], WARN, [0, 1.04, 0.91], { b: 0.008 }).box([0.14, 0.07, 0.12], b, [0.62, 0.99, 0.91], { b: 0.01 }).rod([0.62, 0.96, 0.91], [0.62, 0.6, 0.91], 0.005, GUN).box([0.05, 0.05, 0.04], GUN, [0.62, 0.58, 0.91], { b: 0.004 });
+      for (const [x, h] of [[1.05, 1.55], [0.84, 1.35]] as const) k.cyl(0.05, 0.065, h, K ? STEEL : RUST, [x, 0.8 + h / 2, -0.98], { seg: 14 }).cyl(0.058, 0.058, 0.03, GUN, [x, 0.8 + h, -0.98], { seg: 14 }).ring(0.07, 0.006, GUN, [x, 1.5, -0.98], { rx: H, seg: 14 }); k.rod([1.05, 1.9, -0.98], [0.84, 1.9, -0.98], 0.006, STEEL);
+      container(k, -1.02, G, 1.22, b); k.box([0.34, 0.03, 0.2], WOOD, [1.0, 0.09, 1.28], { b: 0.004 }); for (let i = 0; i < 6; i++) k.rod([0.84, 0.125 + Math.floor(i / 3) * 0.04, 1.22 + (i % 3) * 0.05], [1.2, 0.125 + Math.floor(i / 3) * 0.04, 1.22 + (i % 3) * 0.05], 0.019, i % 2 ? STEEL : RUST); for (let i = 0; i < 4; i++) k.cyl(0.075, 0.075, 0.05, RUB, [-0.45, 0.1 + i * 0.05, 1.28], { seg: 14 });
+      if (K) { ac(k, -1.0, 0.86, 0.32, 0.7); }
+      return [part(k)];
     }
     case 'weather': {
-      slab(2);
-      k.wedge([1.35, 0.55, 1.35], 0.7, a, [0, 0.38, 0]).cyl(0.16, 0.42, 2.2, b, [0, 1.6, 0], {}, 6).cyl(0.36, 0.2, 0.3, TEAM, [0, 2.75, 0], {}, 6).ball(0.27, GLOW, [0, 3.15, 0]);
-      for (let i = 0; i < 3; i++) {
-        const an = (i * Math.PI * 2) / 3;
-        k.box([0.08, 1.5, 0.08], c, [Math.cos(an) * 0.55, 1.15, Math.sin(an) * 0.55], { rz: Math.cos(an) * 0.32, rx: -Math.sin(an) * 0.32 });
-      }
-      const r = new Kit().ring(0.62, 0.045, c, [0, 0, 0], { rx: H + 0.35 }).ring(0.78, 0.035, TEAM, [0, 0, 0], { rx: H - 0.4 });
-      return [still(k), { geo: r.done(), move: 'spinY', at: [0, 3.15, 0] }];
+      pad(k, 2, f);
+      const y = 3.15;
+      k.cyl(0.62, 0.66, 0.34, L.wall, [0, 0.23, 0], { seg: 28 }).cyl(0.6, 0.6, 0.03, CONC, [0, 0.41, 0], { seg: 28 }).cyl(0.52, 0.52, 0.012, team, [0, 0.428, 0], { seg: 28 }); for (let i = 0; i < 14; i++) { const q = i * 0.4488; k.box([0.012, 0.07, 0.09], i % 4 === 0 ? LIT : GLASS, [Math.cos(q) * 0.645, 0.27, Math.sin(q) * 0.645], { ry: -q, b: 0 }); }
+      lattice(k, 0, 0, 0.42, 2.75, 0.24, 0.1, 11, K ? STEEL : RUST, 0.017); k.cyl(0.045, 0.06, 2.4, b, [0, 1.6, 0], { seg: 12 }); ladder(k, 0, 0.18, 0.45, 2.5);
+      for (let i = 0; i < 12; i++) k.ring(0.085, 0.011, COP, [0, 1.75 + i * 0.03, 0], { rx: H, seg: 16 });
+      for (const [h, r] of [[1.35, 0.3], [2.5, 0.27]]) { k.cyl(r, r, 0.016, GUN, [0, h, 0], { seg: 18 }); for (let i = 0; i < 12; i++) { const q = i * 0.5236; k.rod([Math.cos(q) * r, h, Math.sin(q) * r], [Math.cos(q) * r, h + 0.1, Math.sin(q) * r], 0.004, STEEL); } k.ring(r, 0.005, STEEL, [0, h + 0.1, 0], { rx: H, seg: 24 }); }
+      dish(k, 0.16, [0.24, 1.5, 0.1], -0.9); dish(k, 0.12, [-0.2, 2.62, 0.16], 0.9);
+      for (let i = 0; i < 5; i++) k.lathe([[0.04, -0.018], [0.13 - i * 0.008, -0.006], [0.13 - i * 0.008, 0.006], [0.04, 0.02]], mat('#6b4c40', 0.25, 0.02, 0, { wear: 0 }), [0, 2.78 + i * 0.045, 0], { seg: 16 });
+      k.ball(0.1, STEEL, [0, y, 0], 3).ball(0.03, GLOW, [0, y + 0.13, 0], 2); for (let i = 0; i < 4; i++) { const q = i * H + 0.78; k.rod([Math.cos(q) * 0.06, y + 0.05, Math.sin(q) * 0.06], [Math.cos(q) * 0.17, y + 0.36, Math.sin(q) * 0.17], 0.008, STEEL, 0.002); k.rod([Math.cos(q) * 0.12, 2.5, Math.sin(q) * 0.12], [Math.cos(q) * 0.92, G, Math.sin(q) * 0.92], 0.004, GUN).box([0.09, 0.07, 0.09], CONC, [Math.cos(q) * 0.92, 0.1, Math.sin(q) * 0.92], { b: 0.008 }); }
+      for (let i = 0; i < 3; i++) k.box([0.15, 0.24, 0.12], i === 1 ? team : mat('#7d807a', 0.7, 0.3, 0, { p: 0.4 }), [0.45 + i * 0.17, 0.2, 0.82], { b: 0.008 }); door(k, 0, G, 0.655);
+      const r = new Kit(1).ring(0.4, 0.014, COP, [0, 0, 0], { rx: H + 0.12, seg: 44 }).ring(0.46, 0.01, STEEL, [0, 0, 0], { rx: H - 0.12, seg: 44 }); for (let i = 0; i < 6; i++) { const q = i * 1.047; r.rod([Math.cos(q) * 0.09, 0, Math.sin(q) * 0.09], [Math.cos(q) * 0.42, 0, Math.sin(q) * 0.42], 0.006, STEEL); }
+      return [part(k), part(r, 'spinY', [0, y, 0])];
     }
     case 'turret': {
-      k.wedge([0.94, 0.4, 0.94], 0.78, '#77736a', [0, 0.18, 0]).cyl(0.3, 0.36, 0.3, a, [0, 0.5, 0], {}, 8);
-      const g = new Kit().wedge([0.6, 0.32, 0.5], 0.8, TEAM, [0, 0.1, 0]).box([0.75, 0.09, 0.09], DARK, [0.5, 0.12, 0.12]).box([0.75, 0.09, 0.09], DARK, [0.5, 0.12, -0.12]);
-      return [still(k), aim(g, [0, 0.72, 0])];
+      k.box([0.95, 0.4, 0.95], CONC, [0, -0.1, 0], { b: 0.02 }).box([0.78, 0.3, 0.78], L.wall, [0, 0.22, 0], { k: 0.86, b: 0.018 }).box([0.62, 0.02, 0.62], FLOOR, [0, 0.375, 0], { b: 0.004 });
+      for (let i = 0; i < 4; i++) k.four(0.36, 0.36, (x, z) => { if (i < 3) k.box([0.12, 0.05, 0.07], L_SAND, [x - Math.sign(x) * i * 0.11, 0.13 + (i % 2) * 0.02, z + Math.sign(z) * 0.05], { b: 0.02 }); });
+      k.box([0.13, 0.18, 0.012], GUN, [0, 0.21, 0.383], { rx: -0.17, b: 0 }).box([0.1, 0.08, 0.06], b, [0.3, 0.2, 0.42], { b: 0.006 }).cyl(0.23, 0.24, 0.06, GUN, [0, 0.41, 0], { seg: 22 });
+      const g = new Kit(0.34);
+      if (K) g.prism([[-0.3, 0], [-0.32, 0.13], [-0.2, 0.19], [0.1, 0.19], [0.28, 0.1], [0.24, 0]], 0.42, team, [0, -0.02, 0], { b: 0.012, kz: 0.8 }).both(0.215, (z) => g.box([0.22, 0.09, 0.02], a, [-0.1, 0.07, z], { b: 0.004 }));
+      else g.lathe([[0, 0], [0.22, 0], [0.24, 0.05], [0.2, 0.13], [0.1, 0.18], [0, 0.185]], team, [0, -0.02, 0], { seg: 20 }).box([0.14, 0.14, 0.24], a, [-0.2, 0.06, 0], { b: 0.012 });
+      g.both(0.065, (z) => { g.box([0.09, 0.08, 0.07], b, [0.27, 0.075, z], { b: 0.01 }); barrel(g, 0.3, 0.075, z, 0.52, 0.017); }); hatch(g, -0.08, 0.175, 0.08, a, 0.05); g.box([0.06, 0.07, 0.06], b, [0.04, 0.2, -0.09], { b: 0.006 }).box([0.006, 0.035, 0.035], GLASS, [0.072, 0.21, -0.09], { b: 0 }).box([0.13, 0.1, 0.012], GUN, [-0.36, 0.08, 0], { ry: H, b: 0 }); whip(g, -0.22, 0.17, 0.12, 0.35);
+      return [part(k), part(g, 'aim', [0, 0.46, 0])];
     }
     case 'bastion': {
-      slab(2);
-      k.wedge([1.8, 0.75, 1.8], 0.82, a, [0, 0.45, 0]).box([1.5, 0.08, 1.5], b, [0, 0.86, 0]);
-      for (const x of [-0.8, 0.8]) for (const z of [-0.8, 0.8]) k.wedge([0.36, 0.95, 0.36], 0.75, c, [x, 0.5, z]);
-      const g = new Kit().wedge([1.05, 0.46, 0.95], 0.76, TEAM, [0, 0.2, 0]).box([0.3, 0.3, 0.5], b, [-0.5, 0.2, 0]);
-      for (const z of [-0.2, 0.2]) g.cyl(0.075, 0.09, 1.2, DARK, [0.9, 0.24, z], { rz: -H }, 8).cyl(0.11, 0.11, 0.2, c, [1.45, 0.24, z], { rz: -H }, 8);
-      return [still(k), aim(g, [0, 0.9, 0])];
+      pad(k, 2, f);
+      k.box([1.75, 0.5, 1.75], L.wall, [0, 0.3, 0], { k: 0.86, b: 0.022 }).box([1.42, 0.03, 1.42], FLOOR, [0, 0.56, 0], { b: 0.006 }).box([1.5, 0.12, 0.09], CONC, [0, 0.62, 0.68], { b: 0.012 }).box([1.5, 0.12, 0.09], CONC, [0, 0.62, -0.68], { b: 0.012 }).box([0.09, 0.12, 1.4], CONC, [0.68, 0.62, 0], { b: 0.012 }).box([0.09, 0.12, 1.4], CONC, [-0.68, 0.62, 0], { b: 0.012 });
+      k.four(0.72, 0.72, (x, z) => { k.box([0.34, 0.66, 0.34], CONC, [x, 0.38, z], { k: 0.82, b: 0.018 }).box([0.2, 0.012, 0.2], team, [x, 0.715, z], { b: 0 }); }); k.both(0.22, (z) => k.box([0.02, 0.07, 0.2], GLASS, [0.83, 0.36, z], { rz: 0.24, b: 0 }));
+      row(k, 2, -0.42, -0.28, 0.36, 0.838, 1, { rx: -0.24 }); row(k, 2, 0.28, 0.42, 0.36, 0.838, 2, { rx: -0.24 }); door(k, 0, G, 0.88, GUN); k.cyl(0.4, 0.42, 0.1, GUN, [0, 0.6, 0], { seg: 30 }); crate(k, 0.5, 0.57, 0.52, 0.09, 0.2, b); crate(k, -0.52, 0.57, -0.5, 0.09, 0.9, b); ladder(k, -0.45, 0.87, G, 0.55); vent(k, -0.55, 0.57, 0.5, 0.03, 0.08);
+      const g = new Kit(0.4);
+      g.prism([[-0.56, 0.0], [-0.6, 0.22], [-0.42, 0.32], [0.16, 0.32], [0.5, 0.18], [0.44, 0.0]], 0.76, team, [0, 0, 0], { b: 0.02, kz: 0.8 }).both(0.36, (z) => { const s = side2(z); g.prism([[-0.1, 0.01], [-0.02, 0.28], [0.2, 0.27], [0.56, 0.12], [0.46, 0.0]], 0.13, a, [0, 0, z], { b: 0.014, ry: -s * 0.12 }).box([0.32, 0.12, 0.04], a, [-0.34, 0.12, z * 1.1], { b: 0.008 }); smoke(g, -0.16, 0.22, z * 1.08, s); });
+      g.both(0.13, (z) => { g.box([0.14, 0.17, 0.18], b, [0.46, 0.14, z], { b: 0.02 }); barrel(g, 0.5, 0.14, z, 0.96, 0.036, b); }); bricks(g, 3, 4, [0.1, 0.03, 0.12], [-0.02, 0.33, 0], 0.014, a); hatch(g, -0.24, 0.33, 0.18, a, 0.08); hatch(g, -0.24, 0.33, -0.18, a, 0.07); mg(g, -0.14, 0.39, 0.18, 0.26); g.box([0.09, 0.1, 0.09], b, [0.15, 0.36, -0.16], { b: 0.01 }).box([0.006, 0.05, 0.055], GLASS, [0.197, 0.37, -0.16], { b: 0 }).box([0.18, 0.2, 0.44], b, [-0.64, 0.12, 0], { b: 0.016 }); whip(g, -0.5, 0.28, 0.26, 0.6);
+      return [part(k), part(g, 'aim', [0, 0.66, 0])];
     }
     case 'spire': {
-      k.wedge([0.94, 0.36, 0.94], 0.7, a, [0, 0.16, 0]).cyl(0.09, 0.24, 1.7, b, [0, 1.1, 0], {}, 6);
-      for (let i = 0; i < 4; i++) k.ring(0.32 - i * 0.045, 0.035, i % 2 ? TEAM : c, [0, 0.7 + i * 0.32, 0], { rx: H });
-      const r = new Kit().ball(0.2, GLOW, [0, 0, 0]).ring(0.3, 0.025, TEAM, [0, 0, 0], { rx: H + 0.3 });
-      return [still(k), { geo: r.done(), move: 'spinY', at: [0, 2.15, 0] }];
+      k.box([0.95, 0.4, 0.95], CONC, [0, -0.1, 0], { b: 0.02 }).cyl(0.34, 0.38, 0.2, L.wall, [0, 0.19, 0], { seg: 22 }).cyl(0.33, 0.33, 0.012, team, [0, 0.295, 0], { seg: 22 }); lattice(k, 0, 0, 0.28, 1.9, 0.15, 0.055, 8, RUST, 0.013); k.cyl(0.03, 0.04, 1.6, b, [0, 1.08, 0], { seg: 10 });
+      for (let i = 0; i < 18; i++) k.ring(0.1 - i * 0.0022, 0.0105, COP, [0, 0.75 + i * 0.034, 0], { rx: H, seg: 16 }); for (let i = 0; i < 6; i++) k.lathe([[0.03, -0.016], [0.1 - i * 0.006, -0.005], [0.1 - i * 0.006, 0.005], [0.03, 0.016]], mat('#6b4c40', 0.25, 0.02, 0, { wear: 0 }), [0, 1.78 + i * 0.04, 0], { seg: 14 });
+      for (let i = 0; i < 4; i++) { const q = i * H; k.cyl(0.06, 0.06, 0.2, STEEL, [Math.cos(q) * 0.27, 0.4, Math.sin(q) * 0.27], { seg: 12 }).rod([Math.cos(q) * 0.27, 0.5, Math.sin(q) * 0.27], [Math.cos(q) * 0.06, 0.8, Math.sin(q) * 0.06], 0.009, RUB); } k.box([0.16, 0.2, 0.08], b, [0, 0.2, 0.4], { b: 0.008 }).box([0.03, 0.02, 0.006], RED, [0.04, 0.26, 0.442], { b: 0 });
+      const r = new Kit(1).ball(0.075, STEEL, [0, 0, 0], 3).ball(0.025, GLOW, [0, 0.1, 0], 2).ring(0.17, 0.012, STEEL, [0, 0, 0], { rx: H, seg: 32 }); for (let i = 0; i < 5; i++) { const q = i * 1.2566; r.rod([Math.cos(q) * 0.06, 0, Math.sin(q) * 0.06], [Math.cos(q) * 0.17, 0, Math.sin(q) * 0.17], 0.006, STEEL).rod([Math.cos(q) * 0.17, 0, Math.sin(q) * 0.17], [Math.cos(q) * 0.24, 0.13, Math.sin(q) * 0.24], 0.006, STEEL, 0.0015); }
+      return [part(k), part(r, 'spinY', [0, 2.1, 0])];
     }
     case 'depot': {
-      slab(2);
-      k.box([1.5, 0.05, 1.2], '#3b4449', [0, 0.14, 0.15]).box([1.3, 0.03, 0.1], '#e8b23a', [0, 0.18, 0.68]).box([1.3, 0.03, 0.1], '#e8b23a', [0, 0.18, -0.38]);
-      k.wedge([1.7, 0.75, 0.5], 0.9, a, [0, 0.5, -0.68]).box([1.5, 0.08, 0.44], TEAM, [0, 0.92, -0.68]);
-      k.box([0.12, 1.5, 0.12], b, [0.78, 0.85, 0.5]).box([0.12, 0.12, 1.3], b, [0.78, 1.6, 0]).box([0.8, 0.09, 0.09], c, [0.4, 1.6, 0.4]).box([0.03, 0.5, 0.03], DARK, [0.08, 1.32, 0.4]).ball(0.09, GLOW, [0.08, 1.05, 0.4]);
-      return [still(k)];
+      pad(k, 2, f);
+      k.box([1.3, 0.012, 0.95], mat('#4c4b49', 0.9, 0.2, 1, { wear: 0.3 }), [0, 0.082, 0.24], { b: 0 }); for (let i = 0; i < 13; i++) for (const z of [-0.26, 0.74]) k.box([0.05, 0.006, 0.05], i % 2 ? RUB : WARN, [-0.62 + i * 0.103, 0.088, z], { b: 0 }); k.box([0.7, 0.02, 0.2], RUB, [0, 0.082, 0.24], { b: 0 });
+      if (K) k.box([1.66, 0.46, 0.5], L.wall, [0, 0.29, -0.66], { b: 0.016 }).box([1.72, 0.03, 0.56], L.roof, [0, 0.535, -0.65], { rx: 0.05, b: 0.004 }).box([0.7, 0.012, 0.5], team, [0.42, 0.555, -0.65], { rx: 0.05, b: 0 }); else hangar(k, 0.34, 1.66, [0, G, -0.62], L, 6);
+      row(k, 3, 0.42, 0.72, 0.36, K ? -0.405 : -0.3, 2, K ? {} : { rx: -0.35 }); door(k, 0.15, G, K ? -0.4 : -0.27); if (K) gate(k, -0.42, G, -0.4, 0.44, 0.34, L);
+      for (const x of [-0.78, 0.78]) { for (const z of [-0.14, 0.62]) k.rod([x, G, z], [x, 1.15, z * 0.5 + 0.12], 0.02, WARN); k.rod([x, 0.6, 0.0], [x, 0.6, 0.48], 0.012, WARN).box([0.05, 0.05, 0.4], GUN, [x, 1.16, 0.24], { b: 0.006 }); }
+      k.box([1.62, 0.09, 0.03], WARN, [0, 1.2, 0.24], { b: 0.004 }).box([1.62, 0.014, 0.08], WARN, [0, 1.24, 0.24], { b: 0 }).box([1.62, 0.014, 0.08], WARN, [0, 1.16, 0.24], { b: 0 }).box([0.18, 0.1, 0.14], b, [0.22, 1.12, 0.24], { b: 0.01 }).both(0.03, (z) => k.rod([0.22, 1.08, 0.24 + z], [0.22, 0.72, 0.24 + z], 0.004, GUN)).box([0.05, 0.06, 0.08], GUN, [0.22, 0.7, 0.24], { b: 0.006 }).ring(0.022, 0.007, STEEL, [0.22, 0.645, 0.24], { seg: 10 });
+      drum(k, -0.86, G, 0.86, WARN); drum(k, -0.76, G, 0.87, RUST); drum(k, -0.82, G, 0.77, b); crate(k, 0.8, G, 0.84, 0.12, 0.1); crate(k, 0.8, G + 0.085, 0.84, 0.1, 0.5, b); for (let i = 0; i < 3; i++) k.cyl(0.07, 0.07, 0.045, RUB, [0.6, 0.1 + i * 0.046, 0.86], { seg: 14 }); k.box([0.24, 0.12, 0.09], mat('#8c2f24', 0.6, 0.3, 0), [-0.4, 0.15, 0.84], { b: 0.008 });
+      return [part(k)];
     }
     case 'rod': {
-      k.wedge([0.8, 0.3, 0.8], 0.7, a, [0, 0.14, 0]).cyl(0.03, 0.09, 2.6, c, [0, 1.5, 0], {}, 6);
-      for (let i = 0; i < 4; i++) k.cyl(0.16 - i * 0.02, 0.16 - i * 0.02, 0.06, i % 2 ? TEAM : '#b5653a', [0, 0.5 + i * 0.2, 0]);
-      k.ball(0.09, GLOW, [0, 2.85, 0]);
-      return [still(k)];
+      k.box([0.9, 0.36, 0.9], CONC, [0, -0.1, 0], { b: 0.02 }).box([0.44, 0.1, 0.44], CONC, [0, 0.12, 0], { k: 0.85, b: 0.012 }); lattice(k, 0, 0, 0.16, 2.1, 0.12, 0.035, 10, K ? STEEL : RUST, 0.011);
+      for (let i = 0; i < 6; i++) k.lathe([[0.025, -0.02], [0.085 - i * 0.005, -0.006], [0.085 - i * 0.005, 0.006], [0.025, 0.02]], mat('#6b4c40', 0.25, 0.02, 0, { wear: 0 }), [0, 2.12 + i * 0.045, 0], { seg: 14 }); k.rod([0, 2.35, 0], [0, 2.92, 0], 0.012, COP, 0.002); for (let i = 0; i < 6; i++) { const q = i * 1.047; k.rod([0, 2.5, 0], [Math.cos(q) * 0.13, 2.68, Math.sin(q) * 0.13], 0.006, COP, 0.0015); }
+      k.four(0.38, 0.38, (x, z) => { k.rod([x, 0.08, z], [x * 0.06, 1.9, z * 0.06], 0.0035, GUN).box([0.07, 0.06, 0.07], CONC, [x, 0.1, z], { b: 0.008 }); }); k.rod([0.05, 2.1, 0.05], [0.1, 0.15, 0.1], 0.009, COP); for (let i = 0; i < 2; i++) k.box([0.13, 0.2, 0.1], i ? team : mat('#7d807a', 0.7, 0.3, 0, { p: 0.4 }), [-0.08 + i * 0.16, 0.18, 0.34], { b: 0.008 }); k.box([0.02, 0.014, 0.006], RED, [-0.08, 0.25, 0.393], { b: 0 }); rail(k, -0.4, 0.42, 0.4, 0.42, 0.08); rail(k, 0.42, -0.4, 0.42, 0.4, 0.08);
+      return [part(k)];
     }
   }
 }
+const side2 = (z: number) => Math.sign(z);
 
-export function treeModel(kind: number): THREE.BufferGeometry {
-  const k = new Kit();
-  k.cyl(0.06, 0.09, 0.4, '#5a4632', [0, 0.2, 0], {}, 5);
-  const g = kind ? ['#3f5f3f', '#4b6d45'] : ['#35543f', '#41654a'];
-  if (kind) k.ball(0.45, g[0], [0, 0.75, 0], 0).ball(0.32, g[1], [0.16, 1.05, 0.08], 0);
-  else k.cyl(0, 0.5, 0.8, g[0], [0, 0.7, 0], {}, 6).cyl(0, 0.38, 0.7, g[1], [0, 1.15, 0], {}, 6).cyl(0, 0.24, 0.5, g[1], [0, 1.55, 0], {}, 6);
-  return k.done();
-}
-export function rockModel(): THREE.BufferGeometry {
-  return new Kit().ball(0.55, LOOK.rock[0], [0, 0.2, 0], 0).ball(0.35, LOOK.rock[1], [0.35, 0.15, 0.25], 0).done();
-}
-export function crystalModel(): THREE.BufferGeometry {
-  const k = new Kit();
-  const c = LOOK.crystal;
-  k.cyl(0, 0.13, 0.75, c, [0, 0.33, 0], { rz: 0.1 }, 5).cyl(0, 0.1, 0.5, '#b9fff0', [0.2, 0.2, 0.08], { rz: -0.45 }, 5).cyl(0, 0.1, 0.46, c, [-0.18, 0.18, -0.1], { rz: 0.5, rx: -0.2 }, 5).cyl(0, 0.08, 0.36, '#4fd8c0', [0.02, 0.14, 0.22], { rx: 0.55 }, 5);
-  return k.done();
-}
-export function bridgeModel(len: number): THREE.BufferGeometry {
-  const k = new Kit();
-  k.box([len, 0.16, 3.3], '#8d8578', [0, 0, 0]);
-  const n = Math.round(len / 0.7);
-  for (let i = 0; i < n; i++) k.box([0.08, 0.04, 3.1], '#6f685d', [-len / 2 + (i + 0.5) * (len / n), 0.09, 0]);
-  for (const z of [-1.6, 1.6]) {
-    k.box([len, 0.12, 0.16], '#5b656b', [0, 0.3, z]);
-    for (let i = 0; i <= 6; i++) k.box([0.14, 0.42, 0.18], '#5b656b', [-len / 2 + (i * len) / 6, 0.15, z]);
+const cache = new Map<string, Part[]>();
+/** Elk model wordt één keer gemaakt en gedeeld; geometrie hiervan nooit weggooien. */
+function cached(key: string, make: () => Part[]) {
+  let p = cache.get(key);
+  if (!p) {
+    p = make();
+    bakeAO(p);
+    cache.set(key, p);
   }
-  for (const x of [-len / 5, len / 5]) k.box([0.5, 1.4, 2.8], '#6f6a61', [x, -0.75, 0]);
-  return k.done();
+  return p;
+}
+/** Eenheden kijken langs +X. */
+export const unitModel = (t: UnitType, f: Faction) => cached(`${t}/${f}`, () => buildUnit(t, f));
+/** Gebouwen staan met hun midden op 0,0. */
+export const buildingModel = (t: BuildingType, f: Faction) => cached(`${t}/${f}`, () => buildBuilding(t, f));
+
+/** Fulguriet: ruwe, holle glasbuizen die als koraal uit gesmolten zand steken. */
+export function crystalModel(): THREE.BufferGeometry {
+  const k = new Kit(2);
+  let s = 5;
+  const r = () => ((s = (Math.imul(s, 1103515245) + 12345) | 0), ((s >>> 8) & 0xffff) / 65536);
+  const glass = (c: string): Mat => mat(c, 0.09, 0.12, 0, { g: 0.05, wear: 0, flat: true });
+  const tones = ['#8fb8ae', '#a9c4b9', '#77a8a0', '#c4d4c7'];
+  for (let i = 0; i < 15; i++) {
+    const a = i * 2.4 + r(), d = Math.sqrt(i / 15) * 0.3;
+    const h = (0.66 - d * 1.55) * (0.55 + r() * 0.75) + 0.07, w = (0.013 + r() * 0.03) * (1 + h * 0.5);
+    const tilt = d * 1.7 + (r() - 0.5) * 0.35;
+    // zeskantige scherf met scheve punt
+    const g = new THREE.CylinderGeometry(w * 0.9, w, h * 0.78, 6, 1, true).translate(0, h * 0.39, 0).toNonIndexed();
+    const tip = new THREE.CylinderGeometry(0.0005, w * 0.9, h * 0.22, 6, 1, true).translate(0, h * 0.89, 0).toNonIndexed();
+    const lean = (r() - 0.5) * w * 0.9, tp = tip.attributes.position;
+    for (let k = 0; k < tp.count; k++) if (tp.getY(k) > h * 0.95) tp.setX(k, tp.getX(k) + lean);
+    for (const q of [g, tip]) k.add(q, glass(tones[i % 4]), [Math.cos(a) * d, -0.03, Math.sin(a) * d], { rz: -Math.cos(a) * tilt, rx: Math.sin(a) * tilt, ry: r() * 3 }, 0.1);
+  }
+  for (let i = 0; i < 9; i++) { const d = i * 0.7; k.add(new THREE.DodecahedronGeometry(0.05 + r() * 0.05, 0), mat('#5d5546', 0.95, 0, 5, { wear: 0 }), [Math.cos(d) * (0.16 + r() * 0.2), 0.0, Math.sin(d) * (0.16 + r() * 0.2)], { ry: d * 2, rx: d }, 0.2); }
+  const g = k.done();
+  const p = g.attributes.position, f = g.attributes.surf, c = g.attributes.color;
+  for (let i = 0; i < p.count; i++) if (f.getZ(i) > 0) { const t = Math.max(0, Math.min(1, p.getY(i) / 0.6)); c.setXYZ(i, c.getX(i) * (0.5 + t * 0.42), c.getY(i) * (0.57 + 0.4 * t), c.getZ(i) * (0.56 + 0.4 * t)); f.setZ(i, 0.08 + t * 0.22); }
+  bakeAO([{ geo: g, at: [0, 0, 0] }]);
+  return g;
+}
+
+/** Betonnen verkeersbrug met stalen liggers en leuningen. */
+export function bridgeModel(len: number): THREE.BufferGeometry {
+  const k = new Kit(0.7);
+  k.box([len, 0.14, 3.2], CONC, [0, 0, 0], { b: 0.02 }).box([len - 0.04, 0.02, 2.7], mat('#4a4845', 0.95, 0, 5, { wear: 0 }), [0, 0.078, 0], { b: 0 });
+  const n = Math.round(len / 0.5);
+  for (let i = 0; i < n; i++) if (i % 2) k.box([0.32, 0.006, 0.035], mat('#a8a392', 0.9, 0, 5, { wear: 0 }), [-len / 2 + (i + 0.5) * (len / n), 0.091, 0], { b: 0 });
+  for (const z of [-1.5, 1.5]) {
+    k.box([len, 0.09, 0.2], CONC, [0, 0.11, z], { b: 0.012 }); const m = Math.round(len / 0.36);
+    for (let i = 0; i <= m; i++) k.rod([-len / 2 + 0.04 + (i * (len - 0.08)) / m, 0.15, z * 1.03], [-len / 2 + 0.04 + (i * (len - 0.08)) / m, 0.36, z * 1.03], 0.009, STEEL);
+    for (const h of [0.22, 0.29, 0.36]) k.rod([-len / 2, h, z * 1.03], [len / 2, h, z * 1.03], h > 0.35 ? 0.013 : 0.007, STEEL);
+    k.box([len, 0.24, 0.05], RUST, [0, -0.18, z * 0.86], { b: 0.006 }).box([len, 0.02, 0.14], RUST, [0, -0.3, z * 0.86], { b: 0 });
+    for (let i = 0; i <= m; i += 2) k.box([0.02, 0.22, 0.12], RUST, [-len / 2 + (i * len) / m, -0.18, z * 0.86], { b: 0 });
+  }
+  for (const x of [-len / 5, len / 5]) { for (const z of [-0.95, 0, 0.95]) k.cyl(0.15, 0.17, 1.5, CONC, [x, -0.95, z], { seg: 16 }); k.box([0.44, 0.2, 2.7], CONC, [x, -0.28, 0], { b: 0.02 }); }
+  const g = k.done();
+  bakeAO([{ geo: g, at: [0, 0, 0] }], false);
+  return g;
 }

@@ -146,12 +146,7 @@ export const LEVEL_TEXT: Record<Difficulty, { name: string; info: string }> = {
 export const TEAM_COLORS = [['#2f9bff', '#27c7a4'], ['#ff4a35', '#ffa11f']];
 
 export const LOOK = {
-  grass: ['#5d7a4a', '#6b8850', '#52704a'],
-  sand: ['#c2a26b', '#b8955f', '#cfb27c'],
-  rock: ['#6d6a68', '#7f7a75', '#5b5a5c'],
-  bed: ['#6e5a44', '#5f4d3b', '#7d6850'],
   crystal: '#7ff5dc',
-  hull: { keer: ['#5d6970', '#414b52', '#8b979b'], rider: ['#cbb893', '#7d6547', '#eadfc4'] } as Record<Faction, string[]>,
   /** zon, lucht en mist per weerfase */
   /** Licht op het hoogtepunt van ander weer dan onweer. */
   sky: {
@@ -165,6 +160,30 @@ export const LOOK = {
     { sun: '#a9bccd', power: 1.6, sky: '#7189a0', ground: '#3f4a4c', amb: 1.2, back: '#141d24' },
     { sun: '#d9e2dc', power: 2.4, sky: '#9fc0c4', ground: '#5c6650', amb: 1.15, back: '#1f2d32' },
   ],
+};
+
+/** Uiterlijk per kaart. Kleuren zijn paren: de grond wisselt er in grote vlekken tussen. */
+export interface Biome {
+  grass: [string, string]; sand: [string, string]; rock: [string, string]; bed: [string, string]; mud: [string, string]; gravel: [string, string];
+  /** ondiep en diep water */
+  water: [string, string];
+  /** naaldboom, loofboom, struik */
+  leaf: [string, string, string];
+  /** aandeel naaldbomen, en of loofbomen platte kronen hebben */
+  fir: number; flat?: boolean;
+  /** graspollen per tegel */
+  tufts: number; tuft: string;
+  /** sneeuw op hoge delen */
+  snow: number;
+  /** kleurzweem van de zon */
+  sun: string;
+}
+export const BIOME: Record<MapId, Biome> = {
+  delta: { grass: ['#495b35', '#676e44'], sand: ['#907e61', '#796953'], rock: ['#7f7972', '#66625e'], bed: ['#7b7061', '#625b52'], mud: ['#6a5c4a', '#7b6b54'], gravel: ['#7d7667', '#685f4f'], water: ['#467a77', '#13313a'], leaf: ['#3e5b39', '#627a3f', '#6d7743'], fir: 0.45, tufts: 2.6, tuft: '#647145', snow: 0, sun: '#fff1da' },
+  lake: { grass: ['#3e533a', '#556549'], sand: ['#9b9484', '#837f75'], rock: ['#767b80', '#5a5f63'], bed: ['#777d7d', '#5c6264'], mud: ['#5f5a50', '#6f6b60'], gravel: ['#7d807d', '#656866'], water: ['#53919d', '#15344a'], leaf: ['#324f3d', '#587452', '#687957'], fir: 0.85, tufts: 2.2, tuft: '#5d6f4e', snow: 0.12, sun: '#f4f3ea' },
+  twin: { grass: ['#77713c', '#8c7241'], sand: ['#937e5f', '#7b674d'], rock: ['#79726b', '#5e5854'], bed: ['#6f6556', '#595248'], mud: ['#5e4e3c', '#6c5c48'], gravel: ['#766d5e', '#61584a'], water: ['#55756e', '#193032'], leaf: ['#485b38', '#a56f3d', '#91543a'], fir: 0.22, tufts: 2.6, tuft: '#a68f53', snow: 0, sun: '#ffe4bd' },
+  ridge: { grass: ['#616a50', '#737660'], sand: ['#968f82', '#7f7a72'], rock: ['#808287', '#62656a'], bed: ['#75797b', '#5d6164'], mud: ['#656058', '#757169'], gravel: ['#818281', '#686a68'], water: ['#60989f', '#183643'], leaf: ['#354c3c', '#616e4f', '#6e7259'], fir: 0.95, tufts: 1.4, tuft: '#8b916e', snow: 1, sun: '#f2f4f6' },
+  dunes: { grass: ['#8d8655', '#a2915c'], sand: ['#b28c60', '#967253'], rock: ['#96674e', '#784f3e'], bed: ['#968063', '#786450'], mud: ['#9b7b5b', '#84664c'], gravel: ['#a3815f', '#86694f'], water: ['#498d84', '#173b41'], leaf: ['#626d41', '#767e4f', '#90855a'], fir: 0, flat: true, tufts: 1.1, tuft: '#b7a369', snow: 0, sun: '#ffe9c4' },
 };
 
 /** Vaardigheid per karakter. */

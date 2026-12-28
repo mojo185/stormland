@@ -9,7 +9,7 @@ import type { BuildingType, UnitType } from '../sim/rules';
 const MAX = 1600;
 /** Hoogte waarop een schot vertrekt. */
 const MUZZLE: Partial<Record<UnitType | BuildingType, number>> = { rifle: 0.42, rocket: 0.42, mortar: 0.4, turret: 0.85, bastion: 1.35, spire: 2.2, titan: 0.85, tempest: 1.15 };
-interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; grow: number; r: number; g: number; b: number; a: number; grav: number }
+interface P { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; size: number; grow: number; r: number; g: number; b: number; a: number; grav: number; seed: number; add: number }
 interface Flyer { kind: string; x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number; d: number; arc: number }
 
 export class Fx {
@@ -19,22 +19,43 @@ export class Fx {
   private pos = new Float32Array(MAX * 3);
   private col = new Float32Array(MAX * 4);
   private size = new Float32Array(MAX);
+  private aux = new Float32Array(MAX * 3);
   private rods: THREE.InstancedMesh;
   private traces: { a: THREE.Vector3; b: THREE.Vector3; t: number; d: number; w: number; c: THREE.Color }[] = [];
   private fly: Flyer[] = [];
   private bolts: { m: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; t: number }[] = [];
   private marks: { m: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; t: number; d: number; r: number }[] = [];
   shake = 0;
+  /** verse explosies; View laat ze de omgeving verlichten */
+  lights: { x: number; y: number; z: number; k: number; t: number }[] = [];
 
   constructor(private world: World) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     g.setAttribute('col', new THREE.BufferAttribute(this.col, 4));
+    g.setAttribute('aux', new THREE.BufferAttribute(this.aux, 3));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1));
     this.pts = new THREE.Points(g, new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { scale: { value: 1 } },
-      vertexShader: 'attribute vec4 col; attribute float size; uniform float scale; varying vec4 c; void main(){ c=col; vec4 p=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*p; gl_PointSize=size*scale/-p.z; }',
-      fragmentShader: 'varying vec4 c; void main(){ float d=length(gl_PointCoord-.5)*2.; if(d>1.) discard; gl_FragColor=vec4(c.rgb, c.a*(1.-d*d)); }',
+      // voorvermenigvuldigd: rook dekt af, vuur en vonken lichten op (aux.y)
+      transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+      uniforms: { scale: { value: 1 }, detail: U.detail, sunCol: U.sunCol },
+      vertexShader: 'attribute vec4 col; attribute float size; attribute vec3 aux; uniform float scale; varying vec4 c; varying vec3 x; void main(){ c=col; x=aux; vec4 p=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*p; gl_PointSize=size*scale/-p.z; }',
+      fragmentShader: `varying vec4 c; varying vec3 x; uniform sampler2D detail; uniform vec3 sunCol;
+        void main(){
+          vec2 q = gl_PointCoord - .5; float d = length(q)*2.; if (d > 1.) discard;
+          float s = sin(x.x*6.28 + x.z*.5), k = cos(x.x*6.28 + x.z*.5);
+          vec2 r = mat2(k,-s,s,k)*q;
+          float n = texture2D(detail, r*.34 + x.x*vec2(3.7,1.9)).g*.65 + texture2D(detail, r*.9 + x.x*vec2(1.3,4.1)).g*.35;
+          // kleine deeltjes zijn vonken: zacht en rond; grote zijn wolken
+          float puff = smoothstep(0., .45, (1. - d) * (.35 + n*1.3) - .06 - .18*x.z);
+          float a = c.a * mix(puff, 1. - d*d, step(.98, x.y)*.65);
+          float lit = .55 + .75*clamp(.5 - q.y*1.1 - q.x*.6 + (n - .5)*.9, 0., 1.);
+          vec3 smoke = c.rgb * lit * (.35 + .65*sunCol);
+          vec3 fire = c.rgb * mix(3.4, 1.2, d) * (.6 + n*.8);
+          gl_FragColor = vec4(mix(smoke, fire, x.y) * a, a * (1. - x.y*.85));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
     }));
     this.pts.frustumCulled = false;
     this.pts.renderOrder = 3;
@@ -57,15 +78,21 @@ export class Fx {
       this.ps.push({
         x: x + Math.cos(an) * 0.08 * s, y, z: z + Math.sin(an) * 0.08 * s, vx: Math.cos(an) * v, vy: (o.up ?? 1) * (0.4 + Math.random()), vz: Math.sin(an) * v,
         life: max, max, size: (o.size ?? 0.3) * (0.7 + Math.random() * 0.6), grow: o.grow ?? 0, r: c.r, g: c.g, b: c.b, a: o.a ?? 0.9, grav: o.grav ?? 0,
+        seed: Math.random(), add: o.add ?? (c.r + c.g * 0.5 > 0.95 || c.g > 0.75 ? 1 : 0),
       });
     }
   }
   boom(x: number, z: number, k: number) {
     const y = this.world.at(x, z) + 0.25;
-    this.spawn(x, y, z, Math.ceil(14 * k), { color: '#ffb347', spread: 2.6 * k, up: 2.2 * k, size: 0.42 * k, max: 0.45 });
-    this.spawn(x, y, z, Math.ceil(6 * k), { color: '#fff1c4', spread: 1, up: 0.8, size: 0.8 * k, max: 0.18 });
-    this.spawn(x, y, z, Math.ceil(9 * k), { color: '#3a3836', spread: 1.1 * k, up: 1.3, size: 0.6 * k, grow: 1.1, max: 1.5, a: 0.55 });
-    this.spawn(x, y, z, Math.ceil(7 * k), { color: '#2b2a29', spread: 3.4 * k, up: 3.6, size: 0.13, max: 0.8, grav: 9, a: 1 });
+    this.spawn(x, y + 0.1, z, 2, { color: '#fff3cf', spread: 0.2, up: 0.2, size: 1.5 * k, max: 0.12, add: 1 });
+    this.spawn(x, y, z, Math.ceil(12 * k), { color: '#ff9a35', spread: 2.1 * k, up: 2.4 * k, size: 0.62 * k, grow: 0.9, max: 0.42, add: 1 });
+    this.spawn(x, y, z, Math.ceil(6 * k), { color: '#d8481a', spread: 1.3 * k, up: 1.6 * k, size: 0.8 * k, grow: 0.8, max: 0.62, add: 0.8 });
+    this.spawn(x, y + 0.1, z, Math.ceil(8 * k), { color: '#4a4541', spread: 1.1 * k, up: 1.5, size: 0.8 * k, grow: 1.1, max: 1.7, a: 0.7 });
+    this.spawn(x, y - 0.1, z, Math.ceil(7 * k), { color: '#a8957a', spread: 3.6 * k, up: 0.35, size: 0.6 * k, grow: 1.2, max: 0.8, a: 0.4 });
+    this.spawn(x, y, z, Math.ceil(10 * k), { color: '#ffcf70', spread: 4.6 * k, up: 4, size: 0.09, max: 0.7, grav: 9, a: 1, add: 1 });
+    this.spawn(x, y, z, Math.ceil(6 * k), { color: '#241f1c', spread: 3.4 * k, up: 3.8, size: 0.16, max: 0.9, grav: 9, a: 1 });
+    this.world.scar(x, z, 0.75 * k, 0.4, 1);
+    this.lights.push({ x, y: y + 0.7, z, k, t: 0 });
   }
   mark(x: number, z: number, color: string, r = 0.8, d = 0.6) {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, toneMapped: false }));
@@ -96,12 +123,13 @@ export class Fx {
     branch(x + (Math.random() - 0.5) * 4, 11, z - 2, x, y0, z, big ? 0.09 : 0.065, 1);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#dffcff', transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 8, 9), transparent: true, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     m.renderOrder = 7;
     m.frustumCulled = false;
     this.group.add(m);
     this.bolts.push({ m, t: 0 });
     U.flash.value.set(x, z, big ? 9 : 7, 1);
+    this.world.scar(x, z, 0.8, 0.8, 1);
     this.spawn(x, y0 + 0.2, z, 12, { color: '#bffcf0', spread: 3, up: 3, size: 0.16, max: 0.5, grav: 7 });
     this.spawn(x, y0 + 0.2, z, 5, { color: '#8d8a84', spread: 0.8, up: 0.8, size: 0.6, grow: 1.2, max: 1.2, a: 0.4 });
   }
@@ -116,14 +144,14 @@ export class Fx {
       const mx = e.x + ((e.tx - e.x) / l) * 0.5;
       const mz = e.y + ((e.ty - e.y) / l) * 0.5;
       if (e.kind === 'bullet') {
-        this.traces.push({ a: new THREE.Vector3(mx, y, mz), b: new THREE.Vector3(e.tx + (Math.random() - 0.5) * 0.3, ty, e.ty + (Math.random() - 0.5) * 0.3), t: 0, d: 0.09, w: 0.03, c: new THREE.Color('#ffe08a') });
+        this.traces.push({ a: new THREE.Vector3(mx, y, mz), b: new THREE.Vector3(e.tx + (Math.random() - 0.5) * 0.3, ty, e.ty + (Math.random() - 0.5) * 0.3), t: 0, d: 0.09, w: 0.03, c: new THREE.Color('#ffe08a').multiplyScalar(4) });
         this.spawn(mx, y, mz, 1, { color: '#ffd987', spread: 0.2, up: 0.1, size: 0.28, max: 0.07 });
       } else if (e.kind === 'arc') {
         let a = new THREE.Vector3(mx, y, mz);
         for (let i = 1; i <= 5; i++) {
           const b = new THREE.Vector3(mx + ((e.tx - mx) * i) / 5, y + ((ty - y) * i) / 5, mz + ((e.ty - mz) * i) / 5);
           if (i < 5) b.add(new THREE.Vector3((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.6));
-          this.traces.push({ a, b, t: 0, d: 0.16, w: 0.05, c: new THREE.Color('#9ffff0') });
+          this.traces.push({ a, b, t: 0, d: 0.16, w: 0.05, c: new THREE.Color('#6ff5e0').multiplyScalar(4) });
           a = b;
         }
       } else {
@@ -164,6 +192,7 @@ export class Fx {
   update(dt: number) {
     U.flash.value.w = Math.max(0, U.flash.value.w - dt * 4.5);
     this.shake = Math.max(0, this.shake - dt * 0.6);
+    this.lights = this.lights.filter((l) => (l.t += dt) < 0.35);
     let n = 0;
     for (const p of this.ps) {
       p.life -= dt;
@@ -180,11 +209,12 @@ export class Fx {
       this.pos.set([p.x, p.y, p.z], i * 3);
       this.col.set([p.r, p.g, p.b, p.a * Math.min(1, (p.life / p.max) * 1.6)], i * 4);
       this.size[i] = p.size;
+      this.aux.set([p.seed, p.add, 1 - p.life / p.max], i * 3);
     }
     this.ps.length = n;
     const g = this.pts.geometry;
     g.setDrawRange(0, n);
-    g.attributes.position.needsUpdate = g.attributes.col.needsUpdate = g.attributes.size.needsUpdate = true;
+    g.attributes.position.needsUpdate = g.attributes.aux.needsUpdate = g.attributes.col.needsUpdate = g.attributes.size.needsUpdate = true;
 
     let r = 0;
     const m = new THREE.Matrix4();
@@ -208,7 +238,7 @@ export class Fx {
       const at = (k: number) => new THREE.Vector3(f.x + (f.tx - f.x) * k, f.y + (f.ty - f.y) * k + f.arc * 4 * k * (1 - k), f.z + (f.tz - f.z) * k);
       const k = f.t / f.d;
       const p = at(k);
-      rod(at(Math.max(0, k - 0.06)), p, f.kind === 'shell' ? 0.07 : 0.1, f.kind === 'shell' ? hot : dark);
+      rod(at(Math.max(0, k - 0.03)), p, f.kind === 'shell' ? 0.05 : 0.05, f.kind === 'shell' ? hot : dark);
       if (f.kind === 'rocket') this.spawn(p.x, p.y, p.z, 1, { color: '#cfcac0', spread: 0.15, up: 0.1, size: 0.2, grow: 0.7, max: 0.5, a: 0.4 });
     }
     this.rods.count = r;
